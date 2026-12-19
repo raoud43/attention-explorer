@@ -159,7 +159,8 @@ Arabic layer 10, head 11, `لأنه → الحيوان = 0.36`).
 | `attention_stats.json` | Machine-readable numbers behind the figure |
 | `app-screenshot.png` | Screenshot of the interactive interface |
 | `tests/test_attention.py` | Automated tests (stdlib `unittest`, no extra deps) |
-| `fonts/` | Bundled Noto Naskh Arabic (OFL) so Arabic heatmap labels render anywhere |
+| `fonts/` | Bundled 29LT Riwaya (Arabic UI + heatmap typeface, same font as the author's Tawalla project) with Noto Naskh Arabic (OFL) as fallback |
+| `assets/language-icon.svg` | Globe icon for the ع / A language toggle button |
 | `requirements.txt` | `numpy`, `matplotlib`, `gradio`, `arabic-reshaper`, `python-bidi` |
 
 ## Optional: publish as a Hugging Face Space

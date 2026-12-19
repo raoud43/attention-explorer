@@ -18,6 +18,7 @@ Run locally:
 
 from __future__ import annotations
 
+import base64
 import tempfile
 import threading
 from pathlib import Path
@@ -531,7 +532,61 @@ footer { display: none !important; }
   #brand-header h1 { font-size: 27px; }
   #brand-header p { font-size: 14px; }
 }
+/* Arabic mode typeface: 29LT Riwaya (same font as Raoud's Tawalla). */
+.gradio-container:has(#dir-marker[data-dir="rtl"]),
+.gradio-container:has(#dir-marker[data-dir="rtl"]) * {
+  font-family: "29LT Riwaya", "Noto Naskh Arabic", sans-serif !important;
+  font-synthesis: weight style;
+}
+.gradio-container:has(#dir-marker[data-dir="rtl"]) code {
+  font-family: ui-monospace, monospace !important;
+}
+/* Language toggle: globe icon pill in the top corner. */
+#lang-toggle { min-width: 0 !important; width: auto !important;
+  flex: 0 0 auto !important; }
+#lang-toggle button {
+  border: 2px solid #1512D3 !important; border-radius: 999px !important;
+  background: #FFFFFF !important; color: #1512D3 !important;
+  font-weight: 800 !important; font-size: 15px !important;
+  padding: 6px 14px !important; box-shadow: none !important;
+  display: inline-flex !important; align-items: center; gap: 7px;
+}
+#lang-toggle button:hover { background: #EEF0FF !important; }
+#lang-toggle button img { width: 22px !important; height: 22px !important; }
+#lang-toggle-wrap { display: flex; justify-content: flex-end;
+  align-items: flex-start; padding-top: 4px; }
+.gradio-container:has(#dir-marker[data-dir="rtl"]) #lang-toggle-wrap {
+  justify-content: flex-start;
+}
+#lang-toggle { position: relative; }
+#lang-toggle::after {
+  content: "Switch to Arabic"; position: absolute; top: calc(100% + 6px);
+  inset-inline-end: 0; background: #0A0A5C; color: #F5F4F0;
+  font-size: 12px; font-weight: 700; padding: 4px 10px;
+  border-radius: 8px; white-space: nowrap; opacity: 0;
+  pointer-events: none; transition: opacity .15s; z-index: 50;
+}
+.gradio-container:has(#dir-marker[data-dir="rtl"]) #lang-toggle::after {
+  content: "التبديل إلى الإنجليزية";
+}
+#lang-toggle:hover::after { opacity: 1; }
 """
+# The @font-face rule is built at runtime from the bundled font file so
+# it works identically locally and on Hugging Face Spaces.
+def _font_face_css() -> str:
+    font_path = Path(__file__).parent / "fonts" / "29LT-Riwaya.ttf"
+    try:
+        encoded = base64.b64encode(font_path.read_bytes()).decode("ascii")
+    except OSError:
+        return ""
+    return (
+        "@font-face { font-family: '29LT Riwaya'; "
+        f"src: url(data:font/ttf;base64,{encoded}) format('truetype'); "
+        "font-weight: 400 900; font-style: normal; font-display: swap; }"
+    )
+
+
+CSS = _font_face_css() + CSS
 
 
 def _header_html(language: str) -> str:
@@ -567,11 +622,18 @@ def build_app() -> gr.Blocks:
     en = STRINGS["en"]
     with gr.Blocks(title="Where Does “It” Look? — Attention Explorer",
                    theme=theme, css=CSS) as demo:
-        header = gr.HTML(_header_html("en"))
-        language = gr.Radio(
-            choices=en["language_choices"], value="en",
-            label=en["language_label"],
-        )
+        language = gr.State("en")
+        with gr.Row():
+            with gr.Column(scale=10):
+                header = gr.HTML(_header_html("en"))
+            with gr.Column(scale=1, min_width=120,
+                           elem_id="lang-toggle-wrap"):
+                lang_toggle = gr.Button(
+                    "ع / A", size="sm",
+                    icon=str(Path(__file__).parent / "assets"
+                             / "language-icon.svg"),
+                    elem_id="lang-toggle",
+                )
 
         with gr.Row():
             with gr.Column(scale=2):
@@ -657,9 +719,8 @@ def build_app() -> gr.Blocks:
             )
             return (
                 gr.update(value=_header_html(new_language)),
-                gr.update(choices=strings["language_choices"],
-                          value=new_language,
-                          label=strings["language_label"]),
+                gr.update(value=new_language),
+                gr.update(value="ع / A"),
                 gr.update(value=sentence_value,
                           label=strings["sentence_label"],
                           placeholder=strings["placeholder"],
@@ -670,6 +731,7 @@ def build_app() -> gr.Blocks:
                     for example in EXAMPLES[new_language]
                 ],
                 gr.update(choices=strings["view_choices"],
+                          value=VIEW_SINGLE,
                           label=strings["view_label"],
                           info=strings["view_info"]),
                 gr.update(
@@ -688,7 +750,7 @@ def build_app() -> gr.Blocks:
                     value=defaults["focus_choice"],
                     label=strings["focus_label"],
                     info=strings["focus_info"]),
-                gr.update(label=strings["hide_special"]),
+                gr.update(value=True, label=strings["hide_special"]),
                 gr.update(value=strings["analyse"]),
                 gr.update(label=strings["advanced"]),
                 gr.update(value=strings["guide_html"]),
@@ -708,28 +770,57 @@ def build_app() -> gr.Blocks:
             )
 
         switch_outputs = [
-            header, language, sentence, examples_label, *example_buttons,
+            header, language, lang_toggle, sentence, examples_label,
+            *example_buttons,
             view, layer, head, focus, hide_special, analyse_button,
             advanced, guide, plot_label, plot, table_label, table, summary,
             downloads_label, download_png, download_csv, download_json,
             accordion, how_to, footer,
         ]
 
-        language.change(
-            lambda lang: switch_language(lang),
+        def switch_and_analyse(new_language, current_sentence=None,
+                               keep_sentence=False):
+            """Yield the UI switch first, then the analysis result.
+
+            A .then() chain raced (old language, new layer defaults),
+            and gr.State.change does not fire, so one generator handler
+            does both steps in order.
+            """
+            updates = list(switch_language(
+                new_language, current_sentence, keep_sentence))
+            yield tuple(updates)
+            sentence_value = (
+                current_sentence if keep_sentence and current_sentence
+                else EXAMPLES[new_language][0]
+            )
+            defaults = DEFAULTS[new_language]
+            analysis = run_analysis(
+                new_language, sentence_value, VIEW_SINGLE,
+                defaults["layer"], defaults["head"],
+                defaults["focus_choice"], True,
+            )
+            for component, value in zip(outputs, analysis):
+                updates[switch_outputs.index(component)] = value
+            yield tuple(updates)
+
+        def toggle_language(lang):
+            yield from switch_and_analyse(
+                "ar" if lang == "en" else "en")
+
+        lang_toggle.click(
+            toggle_language,
             inputs=[language], outputs=switch_outputs,
-        ).then(run_analysis, inputs=inputs, outputs=outputs)
+        )
 
         def maybe_switch_for_sentence(lang, text):
             detected = detect_language(text or "")
-            if detected != lang:
-                return switch_language(detected, text, keep_sentence=True)
-            return switch_language(lang, text, keep_sentence=True)
+            yield from switch_and_analyse(
+                detected, text, keep_sentence=True)
 
         sentence.submit(
             maybe_switch_for_sentence, inputs=[language, sentence],
             outputs=switch_outputs,
-        ).then(run_analysis, inputs=inputs, outputs=outputs)
+        )
 
         for button in example_buttons:
             button.click(

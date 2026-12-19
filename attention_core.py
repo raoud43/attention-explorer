@@ -525,20 +525,20 @@ def _display_text(text: str, language: str) -> str:
         return text
 
 
-def _register_arabic_font() -> str | None:
-    """Register the bundled Noto Naskh Arabic font, if present."""
+def _register_arabic_font() -> list[str]:
+    """Register bundled Arabic fonts; 29LT Riwaya first, Noto fallback."""
     from matplotlib import font_manager
 
-    for name in ("NotoNaskhArabic-Regular.ttf", "NotoNaskhArabic-Bold.ttf"):
+    families = []
+    for name in ("29LT-Riwaya.ttf", "NotoNaskhArabic-Regular.ttf",
+                 "NotoNaskhArabic-Bold.ttf"):
         path = HERE / "fonts" / name
         if path.exists():
             font_manager.fontManager.addfont(str(path))
-    try:
-        return font_manager.FontProperties(
-            fname=str(HERE / "fonts" / "NotoNaskhArabic-Regular.ttf")
-        ).get_name()
-    except Exception:
-        return None
+            families.append(
+                font_manager.FontProperties(fname=str(path)).get_name())
+    # De-duplicate while keeping Riwaya first.
+    return list(dict.fromkeys(families))
 
 
 _HEATMAP_STRINGS = {
@@ -582,9 +582,10 @@ def render_heatmap(
     strings = _HEATMAP_STRINGS[language]
     n = len(tokens)
     if language == "ar":
-        arabic_font = _register_arabic_font()
+        arabic_fonts = _register_arabic_font()
         plt.rcParams["font.family"] = (
-            [arabic_font, "DejaVu Sans"] if arabic_font else "DejaVu Sans"
+            [*arabic_fonts, "DejaVu Sans"] if arabic_fonts
+            else "DejaVu Sans"
         )
     else:
         plt.rcParams["font.family"] = "DejaVu Sans"
