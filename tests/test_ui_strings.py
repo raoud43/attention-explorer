@@ -28,6 +28,21 @@ class UiStringsTest(unittest.TestCase):
         self.assertIn("29LT Riwaya", app.CSS)
         self.assertIn("lang-toggle", app.CSS)
 
+    def test_name_and_tagline_only_in_footer(self):
+        # Raoud: name + tagline at the bottom only, never in the header.
+        import app
+        for lang in ("en", "ar"):
+            header = app._header_html(lang)
+            for banned in ("Raoud", "RAOUD", "رؤود", "Decoding Data",
+                           "أقرأ البيانات", "أصمّم الذكاء"):
+                self.assertNotIn(banned, header)
+        self.assertIn("Raoud", STRINGS["en"]["footer"])
+        self.assertIn("Decoding Data | Designing Intelligence",
+                      STRINGS["en"]["footer"])
+        self.assertIn("رؤود", STRINGS["ar"]["footer"])
+        self.assertIn("أقرأ البيانات… وأصمّم الذكاء",
+                      STRINGS["ar"]["footer"])
+
     def test_advanced_and_download_labels_localized(self):
         self.assertIn("متقدمة", STRINGS["ar"]["advanced"])
         self.assertEqual(len(STRINGS["ar"]["download_labels"]), 3)
