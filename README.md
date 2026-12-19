@@ -7,7 +7,7 @@ sdk: gradio
 sdk_version: 5.50.0
 app_file: app.py
 pinned: false
-short_description: Explore real Transformer attention weights in English and Arabic
+short_description: Explore Transformer attention in English and Arabic
 ---
 
 # Where Does "It" Look? — Interactive Attention Explorer
@@ -58,8 +58,12 @@ average of just 0.043.
   special `[CLS]`/`[SEP]` tokens that many heads park attention on.
 - **Downloads**: the heatmap as PNG, the full matrix as CSV, and the
   complete result (tokens, view, matrix, top links) as JSON.
-- **Honest limits built in**: a plain-language "how to read this" guide
-  and the *attention is not explanation* caveat, in the interface itself.
+- **Beginner-friendly layout**: the sentence box and Analyse button sit
+  at the top (no scrolling to run it), advanced controls are collapsible,
+  and a visible three-step "how to read the heatmap" card with a worked
+  example sits beside the results in both languages.
+- **Honest limits built in**: the *attention is not explanation* caveat,
+  in the interface itself.
 - Clear errors for empty or over-long input, and a warning when words
   fall outside the model's vocabulary (`[UNK]`).
 
@@ -134,7 +138,7 @@ is itself a form of cherry-picking that honest reporting should name.
 python -m unittest discover -s tests -v
 ```
 
-34 tests cover WordPiece tokenization (English and Arabic), diacritic
+37 tests cover WordPiece tokenization (English and Arabic), diacritic
 stripping, language detection, Arabic-Indic digit rendering, localized
 error messages, input validation and the token limit, single-head /
 layer-average / all-average selection, top-link ranking and special-token

@@ -65,8 +65,10 @@ EXAMPLES = {
 # it -> animal head (disclosed in the UI). Arabic default is set from
 # the strongest لأنه -> الحيوان head found in testing, also disclosed.
 DEFAULTS = {
-    "en": {"layers": 6, "heads": 12, "layer": 4, "head": 2},
-    "ar": {"layers": 12, "heads": 12, "layer": 10, "head": 11},
+    "en": {"layers": 6, "heads": 12, "layer": 4, "head": 2,
+           "focus_choice": "10 · it"},
+    "ar": {"layers": 12, "heads": 12, "layer": 10, "head": 11,
+           "focus_choice": "٥ · لأنه"},
 }
 
 PRONOUNS = {
@@ -113,12 +115,35 @@ STRINGS = {
         "all_tokens": "All tokens (strongest links overall)",
         "hide_special": "Hide [CLS]/[SEP] in top links",
         "analyse": "Analyse attention",
-        "downloads": "Download result (PNG · CSV · JSON)",
+        "downloads": "Download result",
+        "download_labels": ("Download image (PNG)", "Download table (CSV)",
+                            "Download data (JSON)"),
         "plot_label": "Attention heatmap",
         "error_label": "Error",
         "table_label": "Top attention links",
         "table_headers": ["Rank", "From (query)", "To (key)", "Weight"],
-        "accordion": "How to read this — and its limits",
+        "accordion": "Deeper dive: reading the heatmap and its limits",
+        "advanced": "Advanced options (for the curious)",
+        "guide_html": """
+<div class="guide-card" dir="ltr">
+  <div class="guide-title">How to read the heatmap — 3 steps</div>
+  <ol class="guide-steps">
+    <li><b>Pick a row.</b> Each row is a word asking: what should I
+    focus on to understand myself?</li>
+    <li><b>Follow the columns.</b> Each column is a word it can look at.</li>
+    <li><b>Check colour and number.</b> Darker cell + bigger number =
+    stronger attention.</li>
+  </ol>
+  <p class="guide-example">In our sentence, the <b>it</b> row focuses on
+  <b>animal</b> with strength <b>0.66</b>, and on <b>street</b> with only
+  <b>0.05</b> — the model understood that “it” means the animal, not the
+  street.</p>
+  <p class="guide-benefit"><b>Why try it?</b> See for yourself how the
+  model resolves pronouns and ambiguous words, compare one head against
+  the average of all heads, and test your own sentences. One warning:
+  attention is a clue, not proof of why the model decided.</p>
+</div>
+""",
         "filenames": ("attention-heatmap.png", "attention-matrix.csv",
                       "attention-result.json"),
         "summary_tokens": "**{n} tokens** · view: **{view}** · model: `{model}`",
@@ -164,87 +189,117 @@ view you are in.
     "ar": {
         "language_label": "اللغة",
         "language_choices": [("الإنجليزية", "en"), ("العربية", "ar")],
-        "kicker": "Raoud · فكّ شفرة البيانات | تصميم الذكاء",
-        "title": "أين ينظر الضمير؟",
+        "kicker": "Raoud · أقرأ البيانات… وأصمّم الذكاء",
+        "title": "لمن يعود الضمير؟",
         "subtitle": (
-            "أداة تفاعلية لاستكشاف <b>انتباه المحوّلات الحقيقي</b>. "
-            "اكتب جملة، واختر طبقة ورأسًا — أو متوسط الرؤوس — وركّز على "
-            "رمز، وشاهد بالضبط أين ينظر تمثيله. كل رقم يأتي من النموذج "
-            "نفسه، مستخرجًا بمرور أمامي موثّق بمكتبة NumPy فقط."
+            "جرّب بنفسك كيف «ينتبه» نموذج ذكاء اصطناعي لكلمات الجملة. "
+            "اكتب أي جملة واضغط «حلّل الانتباه»، وستظهر لك خريطة توضّح: "
+            "كل كلمة على أيّ كلمات ركّزت، وبأي قوة. كل الأرقام حقيقية "
+            "ومأخوذة من النموذج نفسه."
         ),
-        "sentence_label": "الجملة العربية",
-        "placeholder": "اكتب جملة، مثل: لم يعبر الحيوان الشارع لأنه كان متعبًا",
-        "sentence_info": "حتى " + localize_digits(str(MAX_TOKENS), "ar")
-                         + " رمزًا (بما فيها [CLS] و[SEP]) حتى تبقى "
-                           "الخريطة الحرارية مقروءة.",
-        "examples_label": "جرّب جملة غامضة",
-        "view_label": "العرض",
-        "view_info": "الرأس الواحد قد يبدو دراميًا؛ المتوسطات تُظهر سلوك "
-                     "النموذج العام.",
+        "sentence_label": "اكتب جملتك هنا",
+        "placeholder": "مثال: لم يعبر الحيوان الشارع لأنه كان متعبًا",
+        "sentence_info": "جملة قصيرة تكفي؛ الحد الأقصى "
+                         + localize_digits(str(MAX_TOKENS), "ar")
+                         + " رمزًا حتى تبقى الخريطة واضحة وسهلة القراءة.",
+        "examples_label": "أو جرّب واحدة من هذه الجمل",
+        "view_label": "طريقة العرض",
+        "view_info": "رأس واحد قد يعطيك صورة لافتة، أما المتوسط فيعطيك "
+                     "الصورة العامة للنموذج.",
         "view_choices": [
-            ("رأس واحد", VIEW_SINGLE),
+            ("رأس انتباه واحد", VIEW_SINGLE),
             ("متوسط رؤوس طبقة واحدة", VIEW_LAYER_AVERAGE),
             ("متوسط كل الطبقات والرؤوس", VIEW_ALL_AVERAGE),
         ],
         "layer_label": "الطبقة",
-        "layer_info": "تُستخدم في عرضي الرأس الواحد ومتوسط الطبقة.",
-        "head_label": "الرأس",
-        "head_info": "يُستخدم في عرض الرأس الواحد. الافتراضي: الطبقة "
-                     "١٠، الرأس ١١، حيث «لأنه ← الحيوان» أقوى ما تكون "
-                     "(٠٫٣٦ مقابل ٠٫٠٤ لـ«الشارع») — مُعلن عنه صراحة، "
-                     "لا مخفي.",
-        "focus_label": "الرمز المركّز عليه (الصف المظلَّل)",
-        "focus_info": "يُملأ من جملتك بعد التحليل. يختار أول ضمير "
-                      "تلقائيًا عندما يكون ذلك ممكنًا.",
-        "all_tokens": "كل الرموز (أقوى الروابط عمومًا)",
-        "hide_special": "إخفاء [CLS] و[SEP] من أقوى الروابط",
+        "layer_info": "تعمل مع عرض «رأس انتباه واحد» وعرض «متوسط رؤوس "
+                      "طبقة واحدة».",
+        "head_label": "رأس الانتباه",
+        "head_info": "يعمل مع عرض «رأس انتباه واحد». اخترنا لك مبدئيًا "
+                     "الطبقة ١٠ والرأس ١١ لأن علاقة «لأنه ← الحيوان» "
+                     "تظهر فيهما بأوضح صورة (٠٫٣٦ مقابل ٠٫٠٤ للشارع)، "
+                     "ونقول ذلك بصراحة بدل إخفائه.",
+        "focus_label": "الكلمة التي نركّز عليها (صفّها مظلَّل)",
+        "focus_info": "بعد التحليل تستطيع اختيار أي كلمة من الجملة، "
+                      "ونختار لك الضمير تلقائيًا إن وُجد.",
+        "all_tokens": "كل الكلمات (أقوى العلاقات في الجملة كلها)",
+        "hide_special": "إخفاء رمزي البداية والنهاية [CLS] و[SEP] من "
+                        "أقوى العلاقات",
         "analyse": "حلّل الانتباه",
-        "downloads": "تنزيل النتيجة (PNG · CSV · JSON)",
-        "plot_label": "خريطة الانتباه الحرارية",
+        "downloads": "حمّل النتيجة",
+        "download_labels": ("حمّل الصورة (PNG)", "حمّل الجدول (CSV)",
+                            "حمّل البيانات (JSON)"),
+        "plot_label": "خريطة الانتباه: كل كلمة على أيّ كلمات ركّزت؟",
         "error_label": "خطأ",
-        "table_label": "أقوى روابط الانتباه",
-        "table_headers": ["الترتيب", "من (الاستعلام)", "إلى (المفتاح)", "الوزن"],
-        "accordion": "كيف تقرأ هذا — وحدوده",
+        "table_label": "أقوى العلاقات بين الكلمات",
+        "table_headers": ["الترتيب", "الكلمة التي تنتبه",
+                          "الكلمة التي تنتبه إليها", "قوة الانتباه"],
+        "accordion": "شرح أعمق: كيف تقرأ الخريطة؟ وما حدودها؟",
+        "advanced": "خيارات متقدمة (لمن يحب التعمّق)",
+        "guide_html": """
+<div class="guide-card" dir="rtl">
+  <div class="guide-title">كيف تقرأ الخريطة؟ ثلاث خطوات فقط</div>
+  <ol class="guide-steps">
+    <li><b>اختر صفًّا.</b> كل صف هو كلمة «تسأل»: على ماذا أركّز حتى
+    أفهم معناي؟</li>
+    <li><b>تتبّع الأعمدة.</b> كل عمود هو كلمة يمكن أن تنتبه إليها
+    الكلمة الأولى.</li>
+    <li><b>انظر إلى اللون والرقم.</b> كلما غمق اللون وكبر الرقم، كان
+    الانتباه أقوى.</li>
+  </ol>
+  <p class="guide-example">في جملتنا: صف «لأنه» يركّز على «الحيوان»
+  بقوة <b>٠٫٣٦</b>، وعلى «الشارع» بقوة <b>٠٫٠٤</b> فقط. أي إن النموذج
+  فهم أن «لأنه» تعود على الحيوان، لا على الشارع.</p>
+  <p class="guide-benefit"><b>وما الفائدة من التجربة؟</b> ترى بنفسك كيف
+  يحسم النموذج معنى الضمائر والكلمات الغامضة، وتقارن بين رأس واحد
+  ومتوسط الرؤوس كلها، وتختبر جملك أنت. تنبيه مهم: الانتباه دليل
+  يرشدك، وليس برهانًا قاطعًا على سبب قرار النموذج.</p>
+</div>
+""",
         "filenames": ("خريطة-الانتباه.png", "مصفوفة-الانتباه.csv",
                       "نتيجة-الانتباه.json"),
-        "summary_tokens": "**{n} رمزًا** · العرض: **{view}** · النموذج: `{model}`",
-        "summary_token_list": "الرموز: ",
+        "summary_tokens": "**{n} رمزًا** · طريقة العرض: **{view}** · "
+                          "النموذج: `{model}`",
+        "summary_token_list": "الكلمات والرموز كما رآها النموذج: ",
         "summary_focus": (
-            "الصف المركّز عليه **`{token}`** ينتبه أكثر ما ينتبه إلى "
-            "**`{strongest}`** (الوزن **{weight}**). مجموع كل صف يساوي "
-            "١، فاقرأ الوزن بوصفه حصة ذلك الرمز من الانتباه في هذا العرض."
+            "كلمة **`{token}`** ركّزت أكثر ما ركّزت على **`{strongest}`** "
+            "بقوة **{weight}**. مجموع كل صف يساوي ١، فهذا الرقم يعني حصة "
+            "هذه الكلمة من انتباه «{token}» في هذا العرض."
         ),
         "unk_warning": (
-            "⚠️ بعض الكلمات أصبحت `[UNK]` (غير معروفة في قاموس هذا "
-            "النموذج)، لذا صفوفها أقل معنى. جرّب صياغة أبسط."
+            "⚠️ بعض الكلمات غير موجودة في قاموس النموذج فظهرت `[UNK]`، "
+            "ونتائجها أقل دقة. جرّب كلمات أبسط أو صياغة أخرى."
         ),
-        "footer": "**Raoud** · فكّ شفرة البيانات | تصميم الذكاء · "
-                  "النموذج: `{model}` · استدلال بمكتبة NumPy فقط، "
-                  "موثّق مقابل التصدير الرسمي.",
+        "footer": "**Raoud** · أقرأ البيانات وأصمّم الذكاء · النموذج: "
+                  "`{model}` · الأرقام مستخرجة من النموذج نفسه بحساب موثّق.",
         "how_to": """
-### كيف تقرأ هذه الخريطة الحرارية
+### كيف تقرأ الخريطة؟
 
-- كل **صف** رمز يطرح سؤالًا (الاستعلام)، وكل **عمود** رمز يمكنه النظر
-  إليه (المفتاح). الأزرق الأغمق يعني انتباهًا أكبر.
-- مجموع كل صف يساوي **١**، فالخلية هي *حصة* ذلك الرمز من الانتباه في
-  العرض المختار؛ فمثلًا وزن ٠٫٥٠ يعني أن نصف انتباه الرمز في ذلك الرأس
-  يقع على الرمز الآخر.
-- الرؤوس المختلفة تتعلّم وظائف مختلفة: بعضها يتتبّع النحو، وبعضها
-  الموضع، وبعضها يحلّ الضمائر. قارن رأسًا واحدًا بـ**متوسط كل الرؤوس**
-  لترى كم يمكن لرأس درامي واحد أن يضلّل.
-- الرمزان `[CLS]` و`[SEP]` خاصان بالبداية والنهاية؛ رؤوس كثيرة تركن
-  انتباهها عليهما، ولذلك يمكن لجدول أقوى الروابط إخفاؤهما.
-- قبل التحليل تُحذف علامات التشكيل والتطويل من الجملة العربية، لأن
-  النموذج تدرّب على نص بلا تشكيل.
+- تخيّل أن كل كلمة في الجملة تسأل: «ما الكلمات التي أحتاجها حتى أفهم
+  معناي؟» صفّ الكلمة في الخريطة هو إجابة النموذج عن هذا السؤال، وكل
+  عمود كلمة يمكن أن تنتبه إليها.
+- مجموع كل صف يساوي **١**، فالرقم في أي خلية هو حصة تلك الكلمة من
+  انتباه كلمة الصف. فإذا رأيت ٠٫٥٠ فمعناه أن نصف انتباهها ذهب إلى تلك
+  الكلمة وحدها.
+- للنموذج رؤوس انتباه كثيرة، ولكل رأس «اهتمام» مختلف: بعضها يتابع
+  ترتيب الكلمات، وبعضها العلاقات النحوية، وبعضها يربط الضمير بصاحبه.
+  جرّب أن تقارن رأسًا واحدًا بمتوسط الرؤوس كلها؛ سترى أن الرأس الواحد
+  قد يرسم صورة درامية لا تمثّل النموذج كله.
+- الرمزان `[CLS]` و`[SEP]` علامتا بداية الجملة ونهايتها، وكثير من
+  الرؤوس «تركن» انتباهها عندهما، لذلك تستطيع إخفاءهما من جدول أقوى
+  العلاقات.
+- ملحوظة صغيرة: نحذف علامات التشكيل والتطويل من جملتك قبل التحليل،
+  لأن النموذج تدرّب على نص عربي بلا تشكيل.
 
-### الانتباه ليس تفسيرًا
+### الانتباه دليل… وليس برهانًا
 
-الوزن العالي يُظهر أين *يمكن* أن تتدفق المعلومات، لا برهانًا على *لماذا*
-قرّر النموذج. فقد أظهر جاين ووالاس (٢٠١٩) في بحث «الانتباه ليس تفسيرًا»
-أن أنماط انتباه مختلفة جدًا قد تعطي تنبؤات شبه متماثلة. استخدم هذه
-الأداة للفحص والتعليم، لا بوصفها تفسيرًا سببيًا لقرار النموذج. واختيار
-الرأس الأكثر قابلية للتفسير وحده صورة من انتقاء النتائج، ولذلك تخبرك
-هذه الأداة دائمًا بالعرض الذي أنت فيه.
+حين ترى انتباهًا قويًا بين كلمتين، فهذا يعني أن المعلومات تستطيع
+المرور بينهما، لا أن هذا هو سبب قرار النموذج حتمًا. فقد بيّن بحث
+مشهور سنة ٢٠١٩ بعنوان «الانتباه ليس تفسيرًا» أن أنماط انتباه مختلفة
+جدًا قد تؤدي إلى نتائج متشابهة. فاستخدم هذه الأداة لتفهم وتجرّب
+وتعلّم، لا لتجزم بسبب قرار النموذج. وانتبه أيضًا: نحن اخترنا لك
+مبدئيًا الرأس الذي تظهر فيه العلاقة بأوضح صورة، وهذا اختيار مقصود
+نعلنه لك، ولهذا تستطيع دائمًا التبديل إلى المتوسط لترى الصورة كاملة.
 """,
     },
 }
@@ -311,7 +366,9 @@ def run_analysis(language, sentence, view, layer, head, focus, hide_special):
             None,
             "",
             f"**{strings['error_label']}:** {error}",
-            [],
+            None,
+            None,
+            None,
             gr.update(),
         )
 
@@ -395,32 +452,85 @@ def run_analysis(language, sentence, view, layer, head, focus, hide_special):
         str(png_path),
         table,
         "\n".join(summary_lines),
-        [str(png_path), str(csv_path), str(json_path)],
+        str(png_path),
+        str(csv_path),
+        str(json_path),
         gr.update(choices=_focus_choices(tokens, language), value=focus_value),
     )
 
 
 CSS = """
 .gradio-container { background: #F5F4F0 !important; }
-.gradio-container:has(#dir-marker[data-dir="rtl"]) { direction: rtl; }
-.gradio-container:has(#dir-marker[data-dir="rtl"]) #brand-header {
-  text-align: right;
-}
-#brand-header { text-align: left; padding: 6px 2px 0 2px; }
+#brand-header { text-align: left; padding: 2px 2px 0 2px; }
 #brand-header .kicker {
-  color: #1512D3; font-weight: 800; letter-spacing: .04em; font-size: 13px;
+  color: #1512D3; font-weight: 800; letter-spacing: .04em; font-size: 12px;
 }
 #brand-header h1 {
-  color: #0A0A5C; font-size: 40px; line-height: 1.05; margin: 6px 0 8px 0;
+  color: #0A0A5C; font-size: 34px; line-height: 1.1; margin: 4px 0 6px 0;
   font-weight: 900;
 }
-#brand-header p { color: #2A2A6E; font-size: 16px; max-width: 880px; }
-#brand-rule { border: none; border-top: 4px solid #40E0C4; margin: 10px 0 4px 0; }
-button.primary { background: #1512D3 !important; border-color: #1512D3 !important; }
+#brand-header p { color: #2A2A6E; font-size: 15px; max-width: 920px; margin: 0; }
+#brand-rule { border: none; border-top: 4px solid #40E0C4; margin: 8px 0 2px 0; }
+button.primary { background: #1512D3 !important; border-color: #1512D3 !important;
+  font-size: 17px !important; font-weight: 800 !important; padding: 12px !important; }
 .gradio-container .info, .gradio-container [data-testid="block-info"] {
   color: #4A4A8A !important;
 }
 footer { display: none !important; }
+.guide-card {
+  background: #FFFFFF; border: 2px solid #1512D3; border-radius: 14px;
+  padding: 14px 18px 10px 18px; color: #0A0A5C;
+}
+.guide-title { font-size: 19px; font-weight: 900; color: #1512D3; margin-bottom: 8px; }
+.guide-steps { margin: 0 0 10px 0; padding-inline-start: 22px; font-size: 15px; line-height: 1.65; }
+.guide-steps li { margin-bottom: 4px; }
+.guide-example {
+  background: #EEF0FF; border-radius: 10px; padding: 10px 12px;
+  font-size: 15px; line-height: 1.65; margin: 0 0 10px 0;
+}
+.guide-benefit { font-size: 15px; line-height: 1.65; margin: 0 0 6px 0; }
+.prose table { width: 100%; }
+.prose th, .prose td { text-align: left; }
+
+/* True RTL: Gradio stamps dir="ltr" on every block, overriding the
+   container direction, so force RTL on the whole Arabic subtree. */
+.gradio-container:has(#dir-marker[data-dir="rtl"]),
+.gradio-container:has(#dir-marker[data-dir="rtl"]) * {
+  direction: rtl !important;
+}
+.gradio-container:has(#dir-marker[data-dir="rtl"]) #brand-header,
+.gradio-container:has(#dir-marker[data-dir="rtl"]) .prose,
+.gradio-container:has(#dir-marker[data-dir="rtl"]) .prose p,
+.gradio-container:has(#dir-marker[data-dir="rtl"]) .prose li,
+.gradio-container:has(#dir-marker[data-dir="rtl"]) .prose h1,
+.gradio-container:has(#dir-marker[data-dir="rtl"]) .prose h2,
+.gradio-container:has(#dir-marker[data-dir="rtl"]) .prose h3,
+.gradio-container:has(#dir-marker[data-dir="rtl"]) label,
+.gradio-container:has(#dir-marker[data-dir="rtl"]) [data-testid="block-info"],
+.gradio-container:has(#dir-marker[data-dir="rtl"]) textarea,
+.gradio-container:has(#dir-marker[data-dir="rtl"]) input,
+.gradio-container:has(#dir-marker[data-dir="rtl"]) button {
+  text-align: right !important;
+}
+.gradio-container:has(#dir-marker[data-dir="rtl"]) .prose th,
+.gradio-container:has(#dir-marker[data-dir="rtl"]) .prose td {
+  text-align: right !important;
+}
+.gradio-container:has(#dir-marker[data-dir="rtl"]) .prose ul,
+.gradio-container:has(#dir-marker[data-dir="rtl"]) .prose ol {
+  padding-right: 22px !important; padding-left: 0 !important;
+}
+.gradio-container:has(#dir-marker[data-dir="rtl"]) code {
+  direction: ltr !important; unicode-bidi: embed;
+}
+.guide-card[dir="rtl"] .guide-steps { list-style-type: arabic-indic; }
+.gradio-container:has(#dir-marker[data-dir="rtl"]) [data-testid="block-label"] {
+  left: auto !important; right: 8px !important;
+}
+@media (max-width: 640px) {
+  #brand-header h1 { font-size: 27px; }
+  #brand-header p { font-size: 14px; }
+}
 """
 
 
@@ -472,46 +582,58 @@ def build_app() -> gr.Blocks:
                     info=en["sentence_info"],
                     lines=2,
                 )
+                analyse_button = gr.Button(en["analyse"], variant="primary")
                 examples_label = gr.Markdown(f"**{en['examples_label']}**")
                 example_buttons = [
                     gr.Button(example, size="sm")
                     for example in EXAMPLES["en"]
                 ]
-                view = gr.Radio(
-                    choices=en["view_choices"], value=VIEW_SINGLE,
-                    label=en["view_label"], info=en["view_info"],
-                )
-                with gr.Row():
-                    layer = gr.Dropdown(
-                        choices=_number_choices(DEFAULTS["en"]["layers"], "en"),
-                        value=DEFAULTS["en"]["layer"],
-                        label=en["layer_label"], info=en["layer_info"],
+                with gr.Accordion(en["advanced"], open=False) as advanced:
+                    view = gr.Radio(
+                        choices=en["view_choices"], value=VIEW_SINGLE,
+                        label=en["view_label"], info=en["view_info"],
                     )
-                    head = gr.Dropdown(
-                        choices=_number_choices(DEFAULTS["en"]["heads"], "en"),
-                        value=DEFAULTS["en"]["head"],
-                        label=en["head_label"], info=en["head_info"],
+                    with gr.Row():
+                        layer = gr.Dropdown(
+                            choices=_number_choices(
+                                DEFAULTS["en"]["layers"], "en"),
+                            value=DEFAULTS["en"]["layer"],
+                            label=en["layer_label"], info=en["layer_info"],
+                        )
+                        head = gr.Dropdown(
+                            choices=_number_choices(
+                                DEFAULTS["en"]["heads"], "en"),
+                            value=DEFAULTS["en"]["head"],
+                            label=en["head_label"], info=en["head_info"],
+                        )
+                    focus = gr.Dropdown(
+                        choices=[en["all_tokens"], "10 · it"],
+                        value="10 · it",
+                        label=en["focus_label"], info=en["focus_info"],
+                        allow_custom_value=True,
                     )
-                focus = gr.Dropdown(
-                    choices=[en["all_tokens"], "10 · it"], value="10 · it",
-                    label=en["focus_label"], info=en["focus_info"],
-                )
-                hide_special = gr.Checkbox(
-                    value=True, label=en["hide_special"],
-                )
-                analyse_button = gr.Button(en["analyse"], variant="primary")
-                downloads = gr.File(
-                    label=en["downloads"], file_count="multiple",
-                    interactive=False,
-                )
+                    hide_special = gr.Checkbox(
+                        value=True, label=en["hide_special"],
+                    )
 
             with gr.Column(scale=3):
-                plot = gr.Image(label=en["plot_label"], type="filepath",
+                guide = gr.HTML(en["guide_html"])
+                plot_label = gr.Markdown(f"**{en['plot_label']}**")
+                plot = gr.Image(label=en["plot_label"], show_label=False,
+                                type="filepath", height=600,
                                 interactive=False, show_download_button=False,
                                 show_share_button=False)
                 summary = gr.Markdown()
                 table_label = gr.Markdown(f"**{en['table_label']}**")
                 table = gr.Markdown()
+                downloads_label = gr.Markdown(f"**{en['downloads']}**")
+                with gr.Row():
+                    download_png = gr.DownloadButton(
+                        en["download_labels"][0], size="sm")
+                    download_csv = gr.DownloadButton(
+                        en["download_labels"][1], size="sm")
+                    download_json = gr.DownloadButton(
+                        en["download_labels"][2], size="sm")
 
         with gr.Accordion(en["accordion"], open=False) as accordion:
             how_to = gr.Markdown(en["how_to"])
@@ -521,7 +643,8 @@ def build_app() -> gr.Blocks:
         )
 
         inputs = [language, sentence, view, layer, head, focus, hide_special]
-        outputs = [plot, table, summary, downloads, focus]
+        outputs = [plot, table, summary, download_png, download_csv,
+                   download_json, focus]
 
         def switch_language(new_language, current_sentence=None,
                             keep_sentence=False):
@@ -559,18 +682,25 @@ def build_app() -> gr.Blocks:
                     value=defaults["head"],
                     label=strings["head_label"], info=strings["head_info"],
                 ),
-                gr.update(choices=[strings["all_tokens"]],
-                          value=strings["all_tokens"],
-                          label=strings["focus_label"],
-                          info=strings["focus_info"]),
+                gr.update(
+                    choices=[strings["all_tokens"],
+                             defaults["focus_choice"]],
+                    value=defaults["focus_choice"],
+                    label=strings["focus_label"],
+                    info=strings["focus_info"]),
                 gr.update(label=strings["hide_special"]),
                 gr.update(value=strings["analyse"]),
-                gr.update(label=strings["downloads"]),
-                gr.update(value=None, label=strings["plot_label"]),
+                gr.update(label=strings["advanced"]),
+                gr.update(value=strings["guide_html"]),
+                gr.update(value=f"**{strings['plot_label']}**"),
+                gr.update(value=None),
                 gr.update(value=f"**{strings['table_label']}**"),
                 gr.update(value=""),
                 gr.update(value=""),
-                gr.update(value=[]),
+                gr.update(value=f"**{strings['downloads']}**"),
+                gr.update(value=None, label=strings["download_labels"][0]),
+                gr.update(value=None, label=strings["download_labels"][1]),
+                gr.update(value=None, label=strings["download_labels"][2]),
                 gr.update(label=strings["accordion"]),
                 gr.update(value=strings["how_to"]),
                 gr.update(value=strings["footer"].format(
@@ -580,7 +710,8 @@ def build_app() -> gr.Blocks:
         switch_outputs = [
             header, language, sentence, examples_label, *example_buttons,
             view, layer, head, focus, hide_special, analyse_button,
-            downloads, plot, table_label, table, summary, downloads,
+            advanced, guide, plot_label, plot, table_label, table, summary,
+            downloads_label, download_png, download_csv, download_json,
             accordion, how_to, footer,
         ]
 
