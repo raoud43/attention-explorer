@@ -115,6 +115,7 @@ STRINGS = {
         "analyse": "Analyse attention",
         "downloads": "Download result (PNG · CSV · JSON)",
         "plot_label": "Attention heatmap",
+        "error_label": "Error",
         "table_label": "Top attention links",
         "table_headers": ["Rank", "From (query)", "To (key)", "Weight"],
         "accordion": "How to read this — and its limits",
@@ -200,6 +201,7 @@ view you are in.
         "analyse": "حلّل الانتباه",
         "downloads": "تنزيل النتيجة (PNG · CSV · JSON)",
         "plot_label": "خريطة الانتباه الحرارية",
+        "error_label": "خطأ",
         "table_label": "أقوى روابط الانتباه",
         "table_headers": ["الترتيب", "من (الاستعلام)", "إلى (المفتاح)", "الوزن"],
         "accordion": "كيف تقرأ هذا — وحدوده",
@@ -303,7 +305,15 @@ def run_analysis(language, sentence, view, layer, head, focus, hide_special):
             language=language,
         )
     except InputError as error:
-        raise gr.Error(str(error)) from error
+        # Inline localized message instead of gr.Error, whose toast title
+        # stays in the browser locale and would mix languages.
+        return (
+            None,
+            "",
+            f"**{strings['error_label']}:** {error}",
+            [],
+            gr.update(),
+        )
 
     tokens = result.tokens
     focus_index = _parse_focus(focus, tokens, language)
@@ -319,15 +329,21 @@ def run_analysis(language, sentence, view, layer, head, focus, hide_special):
         tokens, matrix, focus_index=focus_index, limit=10,
         hide_special=bool(hide_special),
     )
-    table = [
-        [
-            localize_digits(str(rank), language),
-            link["from_token"],
-            link["to_token"],
-            format_number(link["weight"], language, places=4),
-        ]
-        for rank, link in enumerate(links, start=1)
+    headers = strings["table_headers"]
+    rows = [
+        "| " + " | ".join(headers) + " |",
+        "| --- | --- | --- | --- |",
     ]
+    for rank, link in enumerate(links, start=1):
+        rows.append(
+            "| {} | {} | {} | {} |".format(
+                localize_digits(str(rank), language),
+                link["from_token"].replace("|", "\\|"),
+                link["to_token"].replace("|", "\\|"),
+                format_number(link["weight"], language, places=4),
+            )
+        )
+    table = "\n".join(rows)
 
     plt.close("all")
     figure = render_heatmap(
@@ -376,7 +392,7 @@ def run_analysis(language, sentence, view, layer, head, focus, hide_special):
         summary_lines += ["", strings["unk_warning"]]
 
     return (
-        figure,
+        str(png_path),
         table,
         "\n".join(summary_lines),
         [str(png_path), str(csv_path), str(json_path)],
@@ -490,15 +506,11 @@ def build_app() -> gr.Blocks:
                 )
 
             with gr.Column(scale=3):
-                plot = gr.Plot(label=en["plot_label"])
+                plot = gr.Image(label=en["plot_label"], type="filepath",
+                                interactive=False, show_download_button=False)
                 summary = gr.Markdown()
-                table = gr.Dataframe(
-                    headers=en["table_headers"],
-                    datatype=["str", "str", "str", "str"],
-                    label=en["table_label"],
-                    interactive=False,
-                    wrap=True,
-                )
+                table_label = gr.Markdown(f"**{en['table_label']}**")
+                table = gr.Markdown()
 
         with gr.Accordion(en["accordion"], open=False) as accordion:
             how_to = gr.Markdown(en["how_to"])
@@ -553,9 +565,11 @@ def build_app() -> gr.Blocks:
                 gr.update(label=strings["hide_special"]),
                 gr.update(value=strings["analyse"]),
                 gr.update(label=strings["downloads"]),
-                gr.update(label=strings["plot_label"]),
-                gr.update(headers=strings["table_headers"],
-                          label=strings["table_label"]),
+                gr.update(value=None, label=strings["plot_label"]),
+                gr.update(value=f"**{strings['table_label']}**"),
+                gr.update(value=""),
+                gr.update(value=""),
+                gr.update(value=[]),
                 gr.update(label=strings["accordion"]),
                 gr.update(value=strings["how_to"]),
                 gr.update(value=strings["footer"].format(
@@ -565,7 +579,8 @@ def build_app() -> gr.Blocks:
         switch_outputs = [
             header, language, sentence, examples_label, *example_buttons,
             view, layer, head, focus, hide_special, analyse_button,
-            downloads, plot, table, accordion, how_to, footer,
+            downloads, plot, table_label, table, summary, downloads,
+            accordion, how_to, footer,
         ]
 
         language.change(
