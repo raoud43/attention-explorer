@@ -1,0 +1,50 @@
+{
+  "sentence": "The animal didn't cross the street because it was tired",
+  "model": "sentence-transformers/all-MiniLM-L6-v2",
+  "tokens": [
+    "[CLS]",
+    "the",
+    "animal",
+    "didn",
+    "'",
+    "t",
+    "cross",
+    "the",
+    "street",
+    "because",
+    "it",
+    "was",
+    "tired",
+    "[SEP]"
+  ],
+  "selected_layer_1based": 4,
+  "selected_head_1based": 2,
+  "total_heads": 72,
+  "selection_rule": "head maximising attention from 'it' to 'animal'",
+  "it_to_animal": 0.6589175742183648,
+  "it_to_street": 0.04506779048523816,
+  "it_row_top5": [
+    [
+      "animal",
+      0.6589175742183648
+    ],
+    [
+      "[CLS]",
+      0.1267749946624312
+    ],
+    [
+      "it",
+      0.06651858715691891
+    ],
+    [
+      "street",
+      0.04506779048523816
+    ],
+    [
+      "the",
+      0.03383124205005277
+    ]
+  ],
+  "it_to_animal_averaged_all_heads": 0.07559916808481865,
+  "row_sums_check": 1.0
+}
