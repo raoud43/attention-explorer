@@ -650,10 +650,12 @@ def render_heatmap(
                        fontsize=12, color=DEEP)
     colorbar.ax.tick_params(labelsize=11, colors=DEEP)
     if language == "ar":
-        colorbar.ax.yaxis.set_major_formatter(
-            matplotlib.ticker.FuncFormatter(
-                lambda value, _pos: format_number(value, language, places=1)
-            )
+        # Fixed tick labels instead of a FuncFormatter lambda: the figure
+        # must stay picklable for ZeroGPU workers.
+        ticks = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+        colorbar.set_ticks(ticks)
+        colorbar.set_ticklabels(
+            [format_number(tick, language, places=1) for tick in ticks]
         )
     colorbar.outline.set_edgecolor(ROYAL)
 
