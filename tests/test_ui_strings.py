@@ -20,6 +20,14 @@ class UiStringsTest(unittest.TestCase):
     def test_arabic_guide_has_no_western_digits(self):
         self.assertIsNone(re.search(r"[0-9]", STRINGS["ar"]["guide_html"]))
 
+    def test_riwaya_font_and_language_icon_bundled(self):
+        root = Path(__file__).resolve().parent.parent
+        self.assertTrue((root / "fonts" / "29LT-Riwaya.ttf").exists())
+        self.assertTrue((root / "assets" / "language-icon.svg").exists())
+        import app
+        self.assertIn("29LT Riwaya", app.CSS)
+        self.assertIn("lang-toggle", app.CSS)
+
     def test_advanced_and_download_labels_localized(self):
         self.assertIn("متقدمة", STRINGS["ar"]["advanced"])
         self.assertEqual(len(STRINGS["ar"]["download_labels"]), 3)
