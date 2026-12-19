@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from attention_core import (  # noqa: E402
     CACHE,
+    MODELS,
     MAX_TOKENS,
     VIEW_ALL_AVERAGE,
     VIEW_LAYER_AVERAGE,
@@ -29,7 +30,11 @@ from attention_core import (  # noqa: E402
     BertAttentionModel,
     InputError,
     check_token_count,
+    detect_language,
+    format_number,
+    localize_digits,
     matrix_to_csv,
+    preprocess_arabic,
     result_to_json,
     select_matrix,
     strongest_head,
@@ -221,6 +226,100 @@ class RealModelTest(unittest.TestCase):
     def test_long_sentence_rejected_by_model(self):
         with self.assertRaises(InputError):
             self.model.analyse("the cat sat on the mat " * 12)
+
+
+class ArabicTest(unittest.TestCase):
+    VOCAB = {
+        "[CLS]": 0, "[SEP]": 1, "[UNK]": 2, "لم": 3, "يعبر": 4,
+        "الحيوان": 5, "الشارع": 6, "لأنه": 7, "كان": 8, "متعب": 9,
+        "##ا": 10,
+    }
+
+    def test_arabic_tokenization(self):
+        tokens = tokenize(
+            preprocess_arabic("لم يعبر الحيوان الشارع لأنه كان متعبًا"),
+            self.VOCAB,
+        )
+        self.assertEqual(
+            tokens,
+            ["[CLS]", "لم", "يعبر", "الحيوان", "الشارع", "لأنه", "كان",
+             "متعب", "##ا", "[SEP]"],
+        )
+        self.assertNotIn("[UNK]", tokens)
+
+    def test_diacritics_and_tatweel_stripped(self):
+        self.assertEqual(preprocess_arabic("مُتْعَبًــا"), "متعبا")
+
+    def test_detect_language(self):
+        self.assertEqual(detect_language("لم يعبر الحيوان"), "ar")
+        self.assertEqual(detect_language("The animal crossed"), "en")
+
+    def test_arabic_indic_digits(self):
+        self.assertEqual(localize_digits("layer 10, head 11", "ar"),
+                         "layer ١٠, head ١١")
+        self.assertEqual(format_number(0.3603, "ar"), "٠٫٣٦")
+        self.assertEqual(format_number(0.3603, "en"), "0.36")
+
+    def test_arabic_error_messages(self):
+        with self.assertRaises(InputError) as ctx:
+            validate_sentence("", "ar")
+        self.assertIn("من فضلك", str(ctx.exception))
+        with self.assertRaises(InputError) as ctx:
+            check_token_count(["x"] * (MAX_TOKENS + 1), "ar")
+        self.assertIn("٤٠", str(ctx.exception))
+        self.assertNotIn("40", str(ctx.exception))
+
+
+@unittest.skipUnless(
+    (MODELS["ar"]["cache"] / "model.safetensors").exists(),
+    "Arabic model weights not cached yet",
+)
+class RealArabicModelTest(unittest.TestCase):
+    """Integration tests against the real AraBERT v0.2 weights."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.model = BertAttentionModel("ar")
+        cls.result = cls.model.analyse(
+            "لم يعبر الحيوان الشارع لأنه كان متعبًا"
+        )
+
+    def test_attention_shape(self):
+        n = len(self.result.tokens)
+        self.assertEqual(self.result.attentions.shape, (12, 12, n, n))
+
+    def test_no_unknown_tokens(self):
+        self.assertNotIn("[UNK]", self.result.tokens)
+        self.assertIn("لأنه", self.result.tokens)
+        self.assertIn("الحيوان", self.result.tokens)
+
+    def test_every_row_sums_to_one(self):
+        row_sums = self.result.attentions.sum(axis=-1)
+        np.testing.assert_allclose(row_sums, 1.0, atol=1e-5)
+
+    def test_pronoun_result_is_reproduced(self):
+        """Layer 10, head 11: لأنه -> الحيوان 0.36 vs الشارع 0.04."""
+        tokens = self.result.tokens
+        pronoun = tokens.index("لأنه")
+        animal, street = tokens.index("الحيوان"), tokens.index("الشارع")
+        layer, head, weight = strongest_head(
+            self.result.attentions, pronoun, animal
+        )
+        self.assertEqual((layer + 1, head + 1), (10, 11))
+        self.assertAlmostEqual(weight, 0.36, places=2)
+        matrix = self.result.attentions[layer, head]
+        self.assertAlmostEqual(float(matrix[pronoun, street]), 0.04,
+                               places=2)
+
+    def test_all_head_average_is_far_less_dramatic(self):
+        tokens = self.result.tokens
+        pronoun, animal = tokens.index("لأنه"), tokens.index("الحيوان")
+        matrix, description = select_matrix(
+            self.result.attentions, VIEW_ALL_AVERAGE, language="ar"
+        )
+        self.assertAlmostEqual(float(matrix[pronoun, animal]), 0.043,
+                               places=2)
+        self.assertIn("١٤٤", description)
 
 
 if __name__ == "__main__":
