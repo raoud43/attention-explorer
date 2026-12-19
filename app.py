@@ -81,7 +81,6 @@ STRINGS = {
     "en": {
         "language_label": "Language",
         "language_choices": [("English", "en"), ("Arabic", "ar")],
-        "kicker": "RAOUD · DECODING DATA | DESIGNING INTELLIGENCE",
         "title": "Where Does “It” Look?",
         "subtitle": (
             "An interactive explorer for <b>real Transformer attention</b>. "
@@ -190,7 +189,6 @@ view you are in.
     "ar": {
         "language_label": "اللغة",
         "language_choices": [("الإنجليزية", "en"), ("العربية", "ar")],
-        "kicker": "Raoud · أقرأ البيانات… وأصمّم الذكاء",
         "title": "لمن يعود الضمير؟",
         "subtitle": (
             "جرّب بنفسك كيف «ينتبه» نموذج ذكاء اصطناعي لكلمات الجملة. "
@@ -271,7 +269,7 @@ view you are in.
             "⚠️ بعض الكلمات غير موجودة في قاموس النموذج فظهرت `[UNK]`، "
             "ونتائجها أقل دقة. جرّب كلمات أبسط أو صياغة أخرى."
         ),
-        "footer": "**Raoud** · أقرأ البيانات وأصمّم الذكاء · النموذج: "
+        "footer": "**رؤود** · أقرأ البيانات… وأصمّم الذكاء · النموذج: "
                   "`{model}` · الأرقام مستخرجة من النموذج نفسه بحساب موثّق.",
         "how_to": """
 ### كيف تقرأ الخريطة؟
@@ -353,6 +351,20 @@ def run_analysis(language, sentence, view, layer, head, focus, hide_special):
     """Gradio handler: plot, table, summary, downloads, focus update."""
     import matplotlib.pyplot as plt
 
+    # Defensive: a stale event (e.g. a control firing while the UI is
+    # mid-switch) can arrive with the previous language but the new
+    # sentence/layer defaults, which used to flash an English
+    # "Layer must be between 1 and 6" error in Arabic mode. When the
+    # sentence script clearly belongs to the other language, trust it
+    # and fall back to that language's defaults if out of range.
+    if sentence and sentence.strip():
+        detected = detect_language(sentence)
+        if detected != language:
+            language = detected
+            defaults = DEFAULTS[language]
+            if not 1 <= int(layer) <= defaults["layers"]:
+                layer, head, focus = (defaults["layer"],
+                                      defaults["head"], None)
     strings = STRINGS[language]
     try:
         result = get_model(language).analyse(sentence or "")
@@ -463,9 +475,6 @@ def run_analysis(language, sentence, view, layer, head, focus, hide_special):
 CSS = """
 .gradio-container { background: #F5F4F0 !important; }
 #brand-header { text-align: left; padding: 2px 2px 0 2px; }
-#brand-header .kicker {
-  color: #1512D3; font-weight: 800; letter-spacing: .04em; font-size: 12px;
-}
 #brand-header h1 {
   color: #0A0A5C; font-size: 34px; line-height: 1.1; margin: 4px 0 6px 0;
   font-weight: 900;
@@ -595,7 +604,6 @@ def _header_html(language: str) -> str:
     return f"""
 <div id="dir-marker" data-dir="{direction}"></div>
 <div id="brand-header">
-  <div class="kicker">{strings["kicker"]}</div>
   <h1>{strings["title"]}</h1>
   <p>{strings["subtitle"]}</p>
   <hr id="brand-rule">
@@ -719,7 +727,12 @@ def build_app() -> gr.Blocks:
             )
             return (
                 gr.update(value=_header_html(new_language)),
-                gr.update(value=new_language),
+                # gr.State outputs must be plain values: returning
+                # gr.update(value=...) here silently left the state at
+                # "en", so toggling back to English did nothing and
+                # later runs validated Arabic layer 10 / localized
+                # errors against the English model and strings.
+                new_language,
                 gr.update(value="ع / A"),
                 gr.update(value=sentence_value,
                           label=strings["sentence_label"],

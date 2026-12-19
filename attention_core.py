@@ -546,15 +546,13 @@ _HEATMAP_STRINGS = {
         "attends_to": "attends to →",
         "query": "token (query)",
         "weight": "attention weight",
-        "footer": "RAOUD · DECODING DATA | DESIGNING INTELLIGENCE   ·   "
-                  "Attention is not explanation.",
+        "footer": "Attention is not explanation.",
     },
     "ar": {
         "attends_to": "ينتبه إلى ←",
         "query": "الرمز (الاستعلام)",
         "weight": "وزن الانتباه",
-        "footer": "Raoud · فكّ شفرة البيانات | تصميم الذكاء   ·   "
-                  "الانتباه ليس تفسيرًا.",
+        "footer": "الانتباه ليس تفسيرًا.",
     },
 }
 
