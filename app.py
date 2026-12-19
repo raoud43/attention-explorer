@@ -507,7 +507,8 @@ def build_app() -> gr.Blocks:
 
             with gr.Column(scale=3):
                 plot = gr.Image(label=en["plot_label"], type="filepath",
-                                interactive=False, show_download_button=False)
+                                interactive=False, show_download_button=False,
+                                show_share_button=False)
                 summary = gr.Markdown()
                 table_label = gr.Markdown(f"**{en['table_label']}**")
                 table = gr.Markdown()
