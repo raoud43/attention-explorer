@@ -1,14 +1,4 @@
----
-title: Where Does "It" Look? — Attention Explorer
-emoji: 🔎
-colorFrom: blue
-colorTo: green
-sdk: gradio
-sdk_version: 5.50.0
-app_file: app.py
-pinned: false
-short_description: Explore Transformer attention in English and Arabic
----
+
 
 # Where Does "It" Look? — Interactive Attention Explorer
 
