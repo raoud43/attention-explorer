@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
 """
-Interactive attention explorer (Gradio).
+Interactive attention explorer (Gradio), fully bilingual.
 
-Type any English sentence, choose a layer/head (or an average across
-heads), focus on a token, and see the *real* self-attention weights of
-``sentence-transformers/all-MiniLM-L6-v2`` as a branded heatmap, with the
-strongest attention links and PNG / CSV / JSON downloads.
+English mode (default): every label, button, error message and number
+is English, using ``sentence-transformers/all-MiniLM-L6-v2``.
+Arabic mode: the entire interface switches to Arabic (RTL, Arabic-Indic
+digits), using ``aubmindlab/bert-base-arabertv02`` (AraBERT v0.2).
 
 Inference is the verified pure-NumPy BERT forward pass in
-``attention_core.py`` -- no PyTorch, no hand-drawn numbers.
+``attention_core.py`` -- no PyTorch, no hand-drawn numbers. Each model
+loads lazily on first use in its language.
 
 Run locally:
     pip install -r requirements.txt
     python app.py
-
-The same file is the entry point for an optional Hugging Face Space
-(see README.md); nothing here publishes anything by itself.
 """
 
 from __future__ import annotations
@@ -28,12 +26,15 @@ import gradio as gr
 
 from attention_core import (
     MAX_TOKENS,
-    MODEL_ID,
+    MODELS,
     VIEW_ALL_AVERAGE,
     VIEW_LAYER_AVERAGE,
     VIEW_SINGLE,
     BertAttentionModel,
     InputError,
+    detect_language,
+    format_number,
+    localize_digits,
     matrix_to_csv,
     render_heatmap,
     result_to_json,
@@ -41,175 +42,100 @@ from attention_core import (
     top_links,
 )
 
-EXAMPLES = [
-    "The animal didn't cross the street because it was tired",
-    "The trophy doesn't fit in the suitcase because it is too big.",
-    "Sarah told Emma that she had won the award.",
-    "The cat sat on the mat because it was warm.",
-    "The bank approved the loan after reviewing the company's accounts.",
-    "The chicken is ready to eat because it has been cooked slowly.",
-]
-
-VIEW_CHOICES = [
-    ("Single head", VIEW_SINGLE),
-    ("Average of heads in one layer", VIEW_LAYER_AVERAGE),
-    ("Average of all layers and heads", VIEW_ALL_AVERAGE),
-]
-
-ALL_TOKENS = "All tokens (strongest links overall)"
-
-_model: BertAttentionModel | None = None
-_model_lock = threading.Lock()
-
-
-def get_model() -> BertAttentionModel:
-    """Load weights once per process (downloads ~87 MB on first run)."""
-    global _model
-    with _model_lock:
-        if _model is None:
-            _model = BertAttentionModel()
-    return _model
-
-
-def _focus_choices(tokens: list[str]) -> list[str]:
-    return [ALL_TOKENS] + [f"{i} · {token}" for i, token in enumerate(tokens)]
-
-
-def _parse_focus(focus: str | None, tokens: list[str]) -> int | None:
-    if not focus or focus == ALL_TOKENS:
-        return None
-    try:
-        index = int(str(focus).split("·")[0].strip())
-    except (ValueError, IndexError):
-        return None
-    if 0 <= index < len(tokens) and focus == f"{index} · {tokens[index]}":
-        return index
-    return None
-
-
-def _default_focus(tokens: list[str]) -> int | None:
-    """Focus the first pronoun if present, else no single-row focus."""
-    for pronoun in ("it", "she", "he", "they"):
-        if pronoun in tokens:
-            return tokens.index(pronoun)
-    return None
-
-
-def run_analysis(sentence, view, layer, head, focus, hide_special):
-    """Gradio handler: returns plot, table, summary, downloads, focus update."""
-    import matplotlib.pyplot as plt
-
-    try:
-        result = get_model().analyse(sentence or "")
-        matrix, view_description = select_matrix(
-            result.attentions, view, int(layer) - 1, int(head) - 1
-        )
-    except InputError as error:
-        raise gr.Error(str(error)) from error
-
-    tokens = result.tokens
-    focus_index = _parse_focus(focus, tokens)
-    if focus_index is None and focus not in (None, ALL_TOKENS):
-        # Sentence changed under the old focus choice: pick a sensible row.
-        focus_index = _default_focus(tokens)
-    focus_value = (
-        ALL_TOKENS if focus_index is None
-        else f"{focus_index} · {tokens[focus_index]}"
-    )
-
-    links = top_links(
-        tokens, matrix, focus_index=focus_index, limit=10,
-        hide_special=bool(hide_special),
-    )
-    table = [
-        [rank, link["from_token"], link["to_token"], round(link["weight"], 4)]
-        for rank, link in enumerate(links, start=1)
-    ]
-
-    plt.close("all")
-    figure = render_heatmap(
-        tokens, matrix,
-        sentence=result.sentence,
-        view_description=view_description,
-        focus_index=focus_index,
-    )
-
-    # Downloads: PNG of the figure, CSV of the matrix, JSON of everything.
-    out_dir = Path(tempfile.mkdtemp(prefix="attention-explorer-"))
-    png_path = out_dir / "attention-heatmap.png"
-    figure.savefig(png_path, facecolor=figure.get_facecolor())
-    csv_path = out_dir / "attention-matrix.csv"
-    csv_path.write_text(matrix_to_csv(tokens, matrix))
-    json_path = out_dir / "attention-result.json"
-    json_path.write_text(
-        result_to_json(result, matrix, view_description, links)
-    )
-
-    summary_lines = [
-        f"**{len(tokens)} tokens** · view: **{view_description}** · "
-        f"model: `{MODEL_ID}`",
-        "",
-        "Tokens: " + " · ".join(f"`{token}`" for token in tokens),
-    ]
-    if focus_index is not None:
-        row = matrix[focus_index]
-        strongest = int(row.argmax())
-        summary_lines += [
-            "",
-            f"Focused row **`{tokens[focus_index]}`** attends most to "
-            f"**`{tokens[strongest]}`** (weight **{row[strongest]:.2f}**). "
-            "Each row sums to 1, so read a weight as that token's share of "
-            "attention in this view.",
-        ]
-    if "[UNK]" in tokens:
-        summary_lines += [
-            "",
-            "⚠️ Some words became `[UNK]` (unknown to this model's English "
-            "vocabulary), so their rows are less meaningful. Try simpler "
-            "English wording.",
-        ]
-
-    return (
-        figure,
-        table,
-        "\n".join(summary_lines),
-        [str(png_path), str(csv_path), str(json_path)],
-        gr.update(choices=_focus_choices(tokens), value=focus_value),
-    )
-
-
-CSS = """
-.gradio-container { background: #F5F4F0 !important; }
-#brand-header { text-align: left; padding: 6px 2px 0 2px; }
-#brand-header .kicker {
-  color: #1512D3; font-weight: 800; letter-spacing: .04em; font-size: 13px;
+EXAMPLES = {
+    "en": [
+        "The animal didn't cross the street because it was tired",
+        "The trophy doesn't fit in the suitcase because it is too big.",
+        "Sarah told Emma that she had won the award.",
+        "The cat sat on the mat because it was warm.",
+        "The bank approved the loan after reviewing the company's accounts.",
+        "The chicken is ready to eat because it has been cooked slowly.",
+    ],
+    "ar": [
+        "لم يعبر الحيوان الشارع لأنه كان متعبًا",
+        "الكأس لا تتسع لها الحقيبة لأنها كبيرة جدًا",
+        "قالت سارة لمنى إنها فازت بالجائزة",
+        "جلست القطة على السجادة لأنها كانت دافئة",
+        "وافق البنك على القرض بعد مراجعة حسابات الشركة",
+        "الدجاجة جاهزة للأكل لأنها طُبخت ببطء",
+    ],
 }
-#brand-header h1 {
-  color: #0A0A5C; font-size: 40px; line-height: 1.05; margin: 6px 0 8px 0;
-  font-weight: 900;
-}
-#brand-header p { color: #2A2A6E; font-size: 16px; max-width: 880px; }
-#brand-rule { border: none; border-top: 4px solid #40E0C4; margin: 10px 0 4px 0; }
-button.primary { background: #1512D3 !important; border-color: #1512D3 !important; }
-.gradio-container .info, .gradio-container [data-testid="block-info"] {
-  color: #4A4A8A !important;
-}
-footer { display: none !important; }
-"""
 
-HEADER = """
-<div id="brand-header">
-  <div class="kicker">RAOUD · DECODING DATA | DESIGNING INTELLIGENCE</div>
-  <h1>Where Does “It” Look?</h1>
-  <p>An interactive explorer for <b>real Transformer attention</b>. Type a
-  sentence, pick a layer and head — or average across heads — focus on a
-  token, and see exactly where its representation looks. Every number comes
-  from the model itself, extracted with a verified pure-NumPy forward pass.</p>
-  <hr id="brand-rule">
-</div>
-"""
+# Default view per language. English: layer 4, head 2 is the strongest
+# it -> animal head (disclosed in the UI). Arabic default is set from
+# the strongest لأنه -> الحيوان head found in testing, also disclosed.
+DEFAULTS = {
+    "en": {"layers": 6, "heads": 12, "layer": 4, "head": 2},
+    "ar": {"layers": 12, "heads": 12, "layer": 10, "head": 11},
+}
 
-HOW_TO_READ = """
+PRONOUNS = {
+    "en": ("it", "she", "he", "they"),
+    "ar": ("لأنه", "لأنها", "إنها", "إنه", "هي", "هو", "هم"),
+}
+
+STRINGS = {
+    "en": {
+        "language_label": "Language",
+        "language_choices": [("English", "en"), ("Arabic", "ar")],
+        "kicker": "RAOUD · DECODING DATA | DESIGNING INTELLIGENCE",
+        "title": "Where Does “It” Look?",
+        "subtitle": (
+            "An interactive explorer for <b>real Transformer attention</b>. "
+            "Type a sentence, pick a layer and head — or average across "
+            "heads — focus on a token, and see exactly where its "
+            "representation looks. Every number comes from the model "
+            "itself, extracted with a verified pure-NumPy forward pass."
+        ),
+        "sentence_label": "English sentence",
+        "placeholder": "Type a sentence, e.g. The animal didn't cross "
+                       "the street because it was tired.",
+        "sentence_info": f"Up to {MAX_TOKENS} tokens (including "
+                         "[CLS]/[SEP]) so the heatmap stays readable.",
+        "examples_label": "Try an ambiguity",
+        "view_label": "View",
+        "view_info": "A single head can look dramatic; averages show the "
+                     "model's overall behaviour.",
+        "view_choices": [
+            ("Single head", VIEW_SINGLE),
+            ("Average of heads in one layer", VIEW_LAYER_AVERAGE),
+            ("Average of all layers and heads", VIEW_ALL_AVERAGE),
+        ],
+        "layer_label": "Layer",
+        "layer_info": "Used by single-head and layer-average views.",
+        "head_label": "Head",
+        "head_info": "Used by the single-head view. Default layer 4, "
+                     "head 2 is where it → animal is strongest — "
+                     "disclosed, not hidden.",
+        "focus_label": "Focus token (highlighted row)",
+        "focus_info": "Populated from your sentence after analysis. "
+                      "Defaults to the first pronoun when possible.",
+        "all_tokens": "All tokens (strongest links overall)",
+        "hide_special": "Hide [CLS]/[SEP] in top links",
+        "analyse": "Analyse attention",
+        "downloads": "Download result (PNG · CSV · JSON)",
+        "plot_label": "Attention heatmap",
+        "table_label": "Top attention links",
+        "table_headers": ["Rank", "From (query)", "To (key)", "Weight"],
+        "accordion": "How to read this — and its limits",
+        "filenames": ("attention-heatmap.png", "attention-matrix.csv",
+                      "attention-result.json"),
+        "summary_tokens": "**{n} tokens** · view: **{view}** · model: `{model}`",
+        "summary_token_list": "Tokens: ",
+        "summary_focus": (
+            "Focused row **`{token}`** attends most to **`{strongest}`** "
+            "(weight **{weight}**). Each row sums to 1, so read a weight "
+            "as that token's share of attention in this view."
+        ),
+        "unk_warning": (
+            "⚠️ Some words became `[UNK]` (unknown to this model's "
+            "vocabulary), so their rows are less meaningful. "
+            "Try simpler wording."
+        ),
+        "footer": "**Raoud** · Decoding Data | Designing Intelligence · "
+                  "Model: `{model}` · Pure-NumPy inference, verified "
+                  "against the official ONNX export.",
+        "how_to": """
 ### How to read this heatmap
 
 - Each **row** is a token asking a question (the *query*); each **column**
@@ -228,10 +154,278 @@ HOW_TO_READ = """
 A high weight shows where information *can* flow, not proof of *why* the
 model decided. Jain & Wallace (2019), *Attention is not Explanation*,
 showed very different attention patterns can give near-identical
-predictions. Use this tool to inspect and teach — not as a causal account.
-Selecting the single most interpretable head is itself a form of
-cherry-picking, so this explorer always tells you which view you are in.
+predictions. Use this tool to inspect and teach — not as a causal account
+of the model's decision. Selecting the single most interpretable head is
+itself a form of cherry-picking, so this explorer always tells you which
+view you are in.
+""",
+    },
+    "ar": {
+        "language_label": "اللغة",
+        "language_choices": [("الإنجليزية", "en"), ("العربية", "ar")],
+        "kicker": "Raoud · فكّ شفرة البيانات | تصميم الذكاء",
+        "title": "أين ينظر الضمير؟",
+        "subtitle": (
+            "أداة تفاعلية لاستكشاف <b>انتباه المحوّلات الحقيقي</b>. "
+            "اكتب جملة، واختر طبقة ورأسًا — أو متوسط الرؤوس — وركّز على "
+            "رمز، وشاهد بالضبط أين ينظر تمثيله. كل رقم يأتي من النموذج "
+            "نفسه، مستخرجًا بمرور أمامي موثّق بمكتبة NumPy فقط."
+        ),
+        "sentence_label": "الجملة العربية",
+        "placeholder": "اكتب جملة، مثل: لم يعبر الحيوان الشارع لأنه كان متعبًا",
+        "sentence_info": "حتى " + localize_digits(str(MAX_TOKENS), "ar")
+                         + " رمزًا (بما فيها [CLS] و[SEP]) حتى تبقى "
+                           "الخريطة الحرارية مقروءة.",
+        "examples_label": "جرّب جملة غامضة",
+        "view_label": "العرض",
+        "view_info": "الرأس الواحد قد يبدو دراميًا؛ المتوسطات تُظهر سلوك "
+                     "النموذج العام.",
+        "view_choices": [
+            ("رأس واحد", VIEW_SINGLE),
+            ("متوسط رؤوس طبقة واحدة", VIEW_LAYER_AVERAGE),
+            ("متوسط كل الطبقات والرؤوس", VIEW_ALL_AVERAGE),
+        ],
+        "layer_label": "الطبقة",
+        "layer_info": "تُستخدم في عرضي الرأس الواحد ومتوسط الطبقة.",
+        "head_label": "الرأس",
+        "head_info": "يُستخدم في عرض الرأس الواحد. الافتراضي: الطبقة "
+                     "١٠، الرأس ١١، حيث «لأنه ← الحيوان» أقوى ما تكون "
+                     "(٠٫٣٦ مقابل ٠٫٠٤ لـ«الشارع») — مُعلن عنه صراحة، "
+                     "لا مخفي.",
+        "focus_label": "الرمز المركّز عليه (الصف المظلَّل)",
+        "focus_info": "يُملأ من جملتك بعد التحليل. يختار أول ضمير "
+                      "تلقائيًا عندما يكون ذلك ممكنًا.",
+        "all_tokens": "كل الرموز (أقوى الروابط عمومًا)",
+        "hide_special": "إخفاء [CLS] و[SEP] من أقوى الروابط",
+        "analyse": "حلّل الانتباه",
+        "downloads": "تنزيل النتيجة (PNG · CSV · JSON)",
+        "plot_label": "خريطة الانتباه الحرارية",
+        "table_label": "أقوى روابط الانتباه",
+        "table_headers": ["الترتيب", "من (الاستعلام)", "إلى (المفتاح)", "الوزن"],
+        "accordion": "كيف تقرأ هذا — وحدوده",
+        "filenames": ("خريطة-الانتباه.png", "مصفوفة-الانتباه.csv",
+                      "نتيجة-الانتباه.json"),
+        "summary_tokens": "**{n} رمزًا** · العرض: **{view}** · النموذج: `{model}`",
+        "summary_token_list": "الرموز: ",
+        "summary_focus": (
+            "الصف المركّز عليه **`{token}`** ينتبه أكثر ما ينتبه إلى "
+            "**`{strongest}`** (الوزن **{weight}**). مجموع كل صف يساوي "
+            "١، فاقرأ الوزن بوصفه حصة ذلك الرمز من الانتباه في هذا العرض."
+        ),
+        "unk_warning": (
+            "⚠️ بعض الكلمات أصبحت `[UNK]` (غير معروفة في قاموس هذا "
+            "النموذج)، لذا صفوفها أقل معنى. جرّب صياغة أبسط."
+        ),
+        "footer": "**Raoud** · فكّ شفرة البيانات | تصميم الذكاء · "
+                  "النموذج: `{model}` · استدلال بمكتبة NumPy فقط، "
+                  "موثّق مقابل التصدير الرسمي.",
+        "how_to": """
+### كيف تقرأ هذه الخريطة الحرارية
+
+- كل **صف** رمز يطرح سؤالًا (الاستعلام)، وكل **عمود** رمز يمكنه النظر
+  إليه (المفتاح). الأزرق الأغمق يعني انتباهًا أكبر.
+- مجموع كل صف يساوي **١**، فالخلية هي *حصة* ذلك الرمز من الانتباه في
+  العرض المختار؛ فمثلًا وزن ٠٫٥٠ يعني أن نصف انتباه الرمز في ذلك الرأس
+  يقع على الرمز الآخر.
+- الرؤوس المختلفة تتعلّم وظائف مختلفة: بعضها يتتبّع النحو، وبعضها
+  الموضع، وبعضها يحلّ الضمائر. قارن رأسًا واحدًا بـ**متوسط كل الرؤوس**
+  لترى كم يمكن لرأس درامي واحد أن يضلّل.
+- الرمزان `[CLS]` و`[SEP]` خاصان بالبداية والنهاية؛ رؤوس كثيرة تركن
+  انتباهها عليهما، ولذلك يمكن لجدول أقوى الروابط إخفاؤهما.
+- قبل التحليل تُحذف علامات التشكيل والتطويل من الجملة العربية، لأن
+  النموذج تدرّب على نص بلا تشكيل.
+
+### الانتباه ليس تفسيرًا
+
+الوزن العالي يُظهر أين *يمكن* أن تتدفق المعلومات، لا برهانًا على *لماذا*
+قرّر النموذج. فقد أظهر جاين ووالاس (٢٠١٩) في بحث «الانتباه ليس تفسيرًا»
+أن أنماط انتباه مختلفة جدًا قد تعطي تنبؤات شبه متماثلة. استخدم هذه
+الأداة للفحص والتعليم، لا بوصفها تفسيرًا سببيًا لقرار النموذج. واختيار
+الرأس الأكثر قابلية للتفسير وحده صورة من انتقاء النتائج، ولذلك تخبرك
+هذه الأداة دائمًا بالعرض الذي أنت فيه.
+""",
+    },
+}
+
+_models: dict[str, BertAttentionModel] = {}
+_model_lock = threading.Lock()
+
+
+def get_model(language: str) -> BertAttentionModel:
+    """Load each language's weights once, lazily (Arabic is ~543 MB)."""
+    with _model_lock:
+        if language not in _models:
+            _models[language] = BertAttentionModel(language)
+    return _models[language]
+
+
+def _focus_choices(tokens: list[str], language: str) -> list[str]:
+    return [STRINGS[language]["all_tokens"]] + [
+        f"{localize_digits(str(i), language)} · {token}"
+        for i, token in enumerate(tokens)
+    ]
+
+
+def _parse_focus(focus: str | None, tokens: list[str],
+                 language: str) -> int | None:
+    if not focus or focus == STRINGS[language]["all_tokens"]:
+        return None
+    head = str(focus).split("·")[0].strip()
+    head = "".join(
+        str("٠١٢٣٤٥٦٧٨٩".index(ch)) if ch in "٠١٢٣٤٥٦٧٨٩" else ch
+        for ch in head
+    )
+    try:
+        index = int(head)
+    except ValueError:
+        return None
+    expected = f"{localize_digits(str(index), language)} · {tokens[index]}" \
+        if 0 <= index < len(tokens) else None
+    return index if focus == expected else None
+
+
+def _default_focus(tokens: list[str], language: str) -> int | None:
+    for pronoun in PRONOUNS[language]:
+        if pronoun in tokens:
+            return tokens.index(pronoun)
+    return None
+
+
+def run_analysis(language, sentence, view, layer, head, focus, hide_special):
+    """Gradio handler: plot, table, summary, downloads, focus update."""
+    import matplotlib.pyplot as plt
+
+    strings = STRINGS[language]
+    try:
+        result = get_model(language).analyse(sentence or "")
+        matrix, view_description = select_matrix(
+            result.attentions, view, int(layer) - 1, int(head) - 1,
+            language=language,
+        )
+    except InputError as error:
+        raise gr.Error(str(error)) from error
+
+    tokens = result.tokens
+    focus_index = _parse_focus(focus, tokens, language)
+    if focus_index is None and focus not in (None, strings["all_tokens"]):
+        focus_index = _default_focus(tokens, language)
+    focus_value = (
+        strings["all_tokens"] if focus_index is None
+        else f"{localize_digits(str(focus_index), language)} · "
+             f"{tokens[focus_index]}"
+    )
+
+    links = top_links(
+        tokens, matrix, focus_index=focus_index, limit=10,
+        hide_special=bool(hide_special),
+    )
+    table = [
+        [
+            localize_digits(str(rank), language),
+            link["from_token"],
+            link["to_token"],
+            format_number(link["weight"], language, places=4),
+        ]
+        for rank, link in enumerate(links, start=1)
+    ]
+
+    plt.close("all")
+    figure = render_heatmap(
+        tokens, matrix,
+        sentence=result.sentence,
+        view_description=view_description,
+        focus_index=focus_index,
+        language=language,
+        model_id=result.model_id,
+    )
+
+    out_dir = Path(tempfile.mkdtemp(prefix="attention-explorer-"))
+    png_name, csv_name, json_name = strings["filenames"]
+    png_path = out_dir / png_name
+    figure.savefig(png_path, facecolor=figure.get_facecolor())
+    csv_path = out_dir / csv_name
+    csv_path.write_text(matrix_to_csv(tokens, matrix), encoding="utf-8")
+    json_path = out_dir / json_name
+    json_path.write_text(
+        result_to_json(result, matrix, view_description, links),
+        encoding="utf-8",
+    )
+
+    summary_lines = [
+        strings["summary_tokens"].format(
+            n=localize_digits(str(len(tokens)), language),
+            view=view_description,
+            model=result.model_id,
+        ),
+        "",
+        strings["summary_token_list"]
+        + " · ".join(f"`{token}`" for token in tokens),
+    ]
+    if focus_index is not None:
+        row = matrix[focus_index]
+        strongest = int(row.argmax())
+        summary_lines += [
+            "",
+            strings["summary_focus"].format(
+                token=tokens[focus_index],
+                strongest=tokens[strongest],
+                weight=format_number(float(row[strongest]), language),
+            ),
+        ]
+    if "[UNK]" in tokens:
+        summary_lines += ["", strings["unk_warning"]]
+
+    return (
+        figure,
+        table,
+        "\n".join(summary_lines),
+        [str(png_path), str(csv_path), str(json_path)],
+        gr.update(choices=_focus_choices(tokens, language), value=focus_value),
+    )
+
+
+CSS = """
+.gradio-container { background: #F5F4F0 !important; }
+.gradio-container:has(#dir-marker[data-dir="rtl"]) { direction: rtl; }
+.gradio-container:has(#dir-marker[data-dir="rtl"]) #brand-header {
+  text-align: right;
+}
+#brand-header { text-align: left; padding: 6px 2px 0 2px; }
+#brand-header .kicker {
+  color: #1512D3; font-weight: 800; letter-spacing: .04em; font-size: 13px;
+}
+#brand-header h1 {
+  color: #0A0A5C; font-size: 40px; line-height: 1.05; margin: 6px 0 8px 0;
+  font-weight: 900;
+}
+#brand-header p { color: #2A2A6E; font-size: 16px; max-width: 880px; }
+#brand-rule { border: none; border-top: 4px solid #40E0C4; margin: 10px 0 4px 0; }
+button.primary { background: #1512D3 !important; border-color: #1512D3 !important; }
+.gradio-container .info, .gradio-container [data-testid="block-info"] {
+  color: #4A4A8A !important;
+}
+footer { display: none !important; }
 """
+
+
+def _header_html(language: str) -> str:
+    strings = STRINGS[language]
+    direction = "rtl" if language == "ar" else "ltr"
+    return f"""
+<div id="dir-marker" data-dir="{direction}"></div>
+<div id="brand-header">
+  <div class="kicker">{strings["kicker"]}</div>
+  <h1>{strings["title"]}</h1>
+  <p>{strings["subtitle"]}</p>
+  <hr id="brand-rule">
+</div>
+"""
+
+
+def _number_choices(count: int, language: str):
+    return [
+        (localize_digits(str(i), language), i) for i in range(1, count + 1)
+    ]
 
 
 ROYAL_HUE = gr.themes.Color(
@@ -244,93 +438,159 @@ ROYAL_HUE = gr.themes.Color(
 
 def build_app() -> gr.Blocks:
     theme = gr.themes.Soft(primary_hue=ROYAL_HUE, neutral_hue="stone")
+    en = STRINGS["en"]
     with gr.Blocks(title="Where Does “It” Look? — Attention Explorer",
                    theme=theme, css=CSS) as demo:
-        gr.HTML(HEADER)
+        header = gr.HTML(_header_html("en"))
+        language = gr.Radio(
+            choices=en["language_choices"], value="en",
+            label=en["language_label"],
+        )
 
         with gr.Row():
             with gr.Column(scale=2):
                 sentence = gr.Textbox(
-                    label="English sentence",
-                    value=EXAMPLES[0],
-                    placeholder="Type a sentence, e.g. The animal didn't "
-                                "cross the street because it was tired.",
-                    info=f"Up to {MAX_TOKENS} tokens (including [CLS]/[SEP]) "
-                         "so the heatmap stays readable.",
+                    label=en["sentence_label"],
+                    value=EXAMPLES["en"][0],
+                    placeholder=en["placeholder"],
+                    info=en["sentence_info"],
                     lines=2,
                 )
-                gr.Examples(
-                    examples=[[example] for example in EXAMPLES],
-                    inputs=[sentence],
-                    label="Try an ambiguity",
-                )
+                examples_label = gr.Markdown(f"**{en['examples_label']}**")
+                example_buttons = [
+                    gr.Button(example, size="sm")
+                    for example in EXAMPLES["en"]
+                ]
                 view = gr.Radio(
-                    choices=VIEW_CHOICES,
-                    value=VIEW_SINGLE,
-                    label="View",
-                    info="A single head can look dramatic; averages show the "
-                         "model's overall behaviour.",
+                    choices=en["view_choices"], value=VIEW_SINGLE,
+                    label=en["view_label"], info=en["view_info"],
                 )
                 with gr.Row():
-                    layer = gr.Slider(
-                        minimum=1, maximum=6, step=1, value=4,
-                        label="Layer",
-                        info="Used by single-head and layer-average views.",
+                    layer = gr.Dropdown(
+                        choices=_number_choices(DEFAULTS["en"]["layers"], "en"),
+                        value=DEFAULTS["en"]["layer"],
+                        label=en["layer_label"], info=en["layer_info"],
                     )
-                    head = gr.Slider(
-                        minimum=1, maximum=12, step=1, value=2,
-                        label="Head",
-                        info="Used by the single-head view. Default layer 4, "
-                             "head 2 is where it → animal is strongest — "
-                             "disclosed, not hidden.",
+                    head = gr.Dropdown(
+                        choices=_number_choices(DEFAULTS["en"]["heads"], "en"),
+                        value=DEFAULTS["en"]["head"],
+                        label=en["head_label"], info=en["head_info"],
                     )
                 focus = gr.Dropdown(
-                    # Matches the default sentence; refreshed on analysis.
-                    choices=[ALL_TOKENS, "10 · it"],
-                    value="10 · it",
-                    label="Focus token (highlighted row)",
-                    info="Populated from your sentence after analysis. "
-                         "Defaults to the first pronoun when possible.",
+                    choices=[en["all_tokens"], "10 · it"], value="10 · it",
+                    label=en["focus_label"], info=en["focus_info"],
                 )
                 hide_special = gr.Checkbox(
-                    value=True,
-                    label="Hide [CLS]/[SEP] in top links",
+                    value=True, label=en["hide_special"],
                 )
-                analyse_button = gr.Button("Analyse attention",
-                                           variant="primary")
+                analyse_button = gr.Button(en["analyse"], variant="primary")
                 downloads = gr.File(
-                    label="Download result (PNG · CSV · JSON)",
-                    file_count="multiple",
+                    label=en["downloads"], file_count="multiple",
                     interactive=False,
                 )
 
             with gr.Column(scale=3):
-                plot = gr.Plot(label="Attention heatmap")
+                plot = gr.Plot(label=en["plot_label"])
                 summary = gr.Markdown()
                 table = gr.Dataframe(
-                    headers=["Rank", "From (query)", "To (key)", "Weight"],
-                    datatype=["number", "str", "str", "number"],
-                    label="Top attention links",
+                    headers=en["table_headers"],
+                    datatype=["str", "str", "str", "str"],
+                    label=en["table_label"],
                     interactive=False,
                     wrap=True,
                 )
 
-        with gr.Accordion("How to read this — and its limits", open=False):
-            gr.Markdown(HOW_TO_READ)
+        with gr.Accordion(en["accordion"], open=False) as accordion:
+            how_to = gr.Markdown(en["how_to"])
 
-        gr.Markdown(
-            "**Raoud** · Decoding Data | Designing Intelligence · "
-            f"Model: `{MODEL_ID}` · Pure-NumPy inference, verified against "
-            "the official ONNX export."
+        footer = gr.Markdown(
+            en["footer"].format(model=MODELS["en"]["model_id"])
         )
 
-        inputs = [sentence, view, layer, head, focus, hide_special]
+        inputs = [language, sentence, view, layer, head, focus, hide_special]
         outputs = [plot, table, summary, downloads, focus]
+
+        def switch_language(new_language, current_sentence=None,
+                            keep_sentence=False):
+            """Rewrite every visible string in the chosen language."""
+            strings = STRINGS[new_language]
+            defaults = DEFAULTS[new_language]
+            sentence_value = (
+                current_sentence if keep_sentence and current_sentence
+                else EXAMPLES[new_language][0]
+            )
+            return (
+                gr.update(value=_header_html(new_language)),
+                gr.update(choices=strings["language_choices"],
+                          value=new_language,
+                          label=strings["language_label"]),
+                gr.update(value=sentence_value,
+                          label=strings["sentence_label"],
+                          placeholder=strings["placeholder"],
+                          info=strings["sentence_info"]),
+                gr.update(value=f"**{strings['examples_label']}**"),
+                *[
+                    gr.update(value=example)
+                    for example in EXAMPLES[new_language]
+                ],
+                gr.update(choices=strings["view_choices"],
+                          label=strings["view_label"],
+                          info=strings["view_info"]),
+                gr.update(
+                    choices=_number_choices(defaults["layers"], new_language),
+                    value=defaults["layer"],
+                    label=strings["layer_label"], info=strings["layer_info"],
+                ),
+                gr.update(
+                    choices=_number_choices(defaults["heads"], new_language),
+                    value=defaults["head"],
+                    label=strings["head_label"], info=strings["head_info"],
+                ),
+                gr.update(choices=[strings["all_tokens"]],
+                          value=strings["all_tokens"],
+                          label=strings["focus_label"],
+                          info=strings["focus_info"]),
+                gr.update(label=strings["hide_special"]),
+                gr.update(value=strings["analyse"]),
+                gr.update(label=strings["downloads"]),
+                gr.update(label=strings["plot_label"]),
+                gr.update(headers=strings["table_headers"],
+                          label=strings["table_label"]),
+                gr.update(label=strings["accordion"]),
+                gr.update(value=strings["how_to"]),
+                gr.update(value=strings["footer"].format(
+                    model=MODELS[new_language]["model_id"])),
+            )
+
+        switch_outputs = [
+            header, language, sentence, examples_label, *example_buttons,
+            view, layer, head, focus, hide_special, analyse_button,
+            downloads, plot, table, accordion, how_to, footer,
+        ]
+
+        language.change(
+            lambda lang: switch_language(lang),
+            inputs=[language], outputs=switch_outputs,
+        ).then(run_analysis, inputs=inputs, outputs=outputs)
+
+        def maybe_switch_for_sentence(lang, text):
+            detected = detect_language(text or "")
+            if detected != lang:
+                return switch_language(detected, text, keep_sentence=True)
+            return switch_language(lang, text, keep_sentence=True)
+
+        sentence.submit(
+            maybe_switch_for_sentence, inputs=[language, sentence],
+            outputs=switch_outputs,
+        ).then(run_analysis, inputs=inputs, outputs=outputs)
+
+        for button in example_buttons:
+            button.click(
+                lambda example: example, inputs=[button],
+                outputs=[sentence],
+            ).then(run_analysis, inputs=inputs, outputs=outputs)
+
         analyse_button.click(run_analysis, inputs=inputs, outputs=outputs)
-        sentence.submit(run_analysis, inputs=inputs, outputs=outputs)
-        # Sentence changes (including example clicks) re-analyse; the
-        # handler never writes back to the sentence box, so no loop.
-        sentence.change(run_analysis, inputs=inputs, outputs=outputs)
         # .input fires only on user interaction, so updating the focus
         # dropdown from inside the handler cannot retrigger it.
         for control in (view, layer, head, focus, hide_special):

@@ -7,7 +7,7 @@ sdk: gradio
 sdk_version: 5.50.0
 app_file: app.py
 pinned: false
-short_description: Explore real Transformer attention weights interactively
+short_description: Explore real Transformer attention weights in English and Arabic
 ---
 
 # Where Does "It" Look? — Interactive Attention Explorer
@@ -22,19 +22,34 @@ It extracts **real self-attention weights** from a pretrained Transformer
 and renders them as an interactive heatmap. Nothing is drawn by hand:
 every cell is a number the model actually computed.
 
-**Headline result:** in layer 4, head 2, the token `it` assigns **0.66**
-of its attention to `animal` and only **0.05** to `street`. The pronoun's
-representation is built mostly from the animal — exactly the reading a
-human makes. That head is the strongest `it → animal` head among all 72,
-and the project says so openly: averaged over every head the same link is
-0.076. Comparing the two views inside the app is the real lesson.
+**Headline result (English):** in layer 4, head 2, the token `it` assigns
+**0.66** of its attention to `animal` and only **0.05** to `street`. The
+pronoun's representation is built mostly from the animal — exactly the
+reading a human makes. That head is the strongest `it → animal` head among
+all 72, and the project says so openly: averaged over every head the same
+link is 0.076. Comparing the two views inside the app is the real lesson.
+
+**Arabic mode:** switching the language to Arabic turns the *entire*
+interface Arabic (RTL, Arabic-Indic digits, localized errors) and swaps the
+model to AraBERT v0.2. For «لم يعبر الحيوان الشارع لأنه كان متعبًا»
+("The animal didn't cross the street because it was tired"), in layer 10,
+head 11 the token `لأنه` ("because it") assigns **0.36** of its attention
+to `الحيوان` ("the animal") and only **0.04** to `الشارع` ("the street") —
+again the strongest such head, disclosed in the UI, with an all-head
+average of just 0.043.
 
 ## What the app does
 
-- **Any English sentence** (up to 40 tokens), with ready-made ambiguity
-  examples: pronoun resolution, the trophy/suitcase Winograd pair,
-  `bank` polysemy, and more.
-- **Layer / head controls** for the 6-layer × 12-head model, plus
+- **Fully bilingual**: English mode is entirely English (labels, errors,
+  Western digits) with `all-MiniLM-L6-v2`; Arabic mode is entirely Arabic
+  (RTL layout, Arabic-Indic digits ٠١٢٣…, localized errors and downloads)
+  with AraBERT v0.2. Typing a sentence in the other script and pressing
+  Enter switches the interface automatically.
+- **Any English or Arabic sentence** (up to 40 tokens), with ready-made
+  ambiguity examples in both languages: pronoun resolution, the
+  trophy/suitcase Winograd pair, `bank` polysemy, and more.
+- **Layer / head controls** that adapt to each model (6×12 English,
+  12×12 Arabic), plus
   **average-of-layer** and **average-of-all-heads** views so a single
   dramatic head can't mislead you.
 - **Focus token** highlighting: pick a token and its row — and its
@@ -56,8 +71,10 @@ python app.py
 ```
 
 Then open the local URL Gradio prints (default
-<http://127.0.0.1:7860>). On first run the model weights (~87 MB) are
-downloaded from Hugging Face into `.cache/`; after that it works offline.
+<http://127.0.0.1:7860>). On first run the English model weights (~87 MB)
+are downloaded from Hugging Face into `.cache/`; the Arabic model
+(~543 MB) downloads lazily the first time Arabic is selected. After that
+it works offline.
 
 To regenerate the original LinkedIn carousel figure instead:
 
@@ -69,8 +86,17 @@ python attention_heatmap.py
 
 ## How it works
 
-1. **Model** — [`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2),
-   a 6-layer, 12-head BERT-family Transformer (384 hidden size).
+1. **Models** — English:
+   [`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2),
+   a 6-layer, 12-head BERT-family Transformer (384 hidden size). Arabic:
+   [`aubmindlab/bert-base-arabertv02`](https://huggingface.co/aubmindlab/bert-base-arabertv02)
+   (AraBERT v0.2-base), a 12-layer, 12-head BERT (768 hidden size, 64k
+   WordPiece vocabulary) trained on raw Arabic text — this variant needs
+   **no Farasa segmentation**; the app only strips diacritics (tashkeel)
+   and tatweel before tokenizing, matching the model's recommended light
+   preprocessing. Note: the AraBERT model card does not state a license;
+   it is used here for a non-commercial educational demo with attribution
+   to the AUB MIND Lab.
 2. **Inference without PyTorch** — `attention_core.py` parses the
    safetensors weights directly and runs the full BERT forward pass in
    pure NumPy: WordPiece tokenization, embeddings, multi-head
@@ -108,12 +134,15 @@ is itself a form of cherry-picking that honest reporting should name.
 python -m unittest discover -s tests -v
 ```
 
-24 tests cover WordPiece tokenization, input validation and the token
-limit, single-head / layer-average / all-average selection, top-link
-ranking and special-token filtering, CSV/JSON exports, and — against the
-real cached weights — attention shape `(6, 12, n, n)`, rows summing to 1,
-weights within `[0, 1]`, and exact reproduction of the carousel result
-(layer 4, head 2, `it → animal = 0.66`, `it → street = 0.05`).
+34 tests cover WordPiece tokenization (English and Arabic), diacritic
+stripping, language detection, Arabic-Indic digit rendering, localized
+error messages, input validation and the token limit, single-head /
+layer-average / all-average selection, top-link ranking and special-token
+filtering, CSV/JSON exports, and — against the real cached weights of
+both models — attention shapes `(6, 12, n, n)` and `(12, 12, n, n)`, rows
+summing to 1, weights within `[0, 1]`, and exact reproduction of both
+headline results (English layer 4, head 2, `it → animal = 0.66`;
+Arabic layer 10, head 11, `لأنه → الحيوان = 0.36`).
 
 ## Files
 
@@ -126,7 +155,8 @@ weights within `[0, 1]`, and exact reproduction of the carousel result
 | `attention_stats.json` | Machine-readable numbers behind the figure |
 | `app-screenshot.png` | Screenshot of the interactive interface |
 | `tests/test_attention.py` | Automated tests (stdlib `unittest`, no extra deps) |
-| `requirements.txt` | `numpy`, `matplotlib`, `gradio` |
+| `fonts/` | Bundled Noto Naskh Arabic (OFL) so Arabic heatmap labels render anywhere |
+| `requirements.txt` | `numpy`, `matplotlib`, `gradio`, `arabic-reshaper`, `python-bidi` |
 
 ## Optional: publish as a Hugging Face Space
 

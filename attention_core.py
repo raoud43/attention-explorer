@@ -2,11 +2,18 @@
 """
 Core logic for the interactive attention explorer.
 
-Extracts *real* self-attention weights from the pretrained BERT-family
-Transformer ``sentence-transformers/all-MiniLM-L6-v2`` using a small
-pure-NumPy forward pass (no PyTorch). The implementation was verified
-against the model's official ONNX export: maximum absolute difference in
-the final hidden states was 1.3e-6 (cosine similarity ~ 1.0).
+Extracts *real* self-attention weights from pretrained BERT-family
+Transformers using a small pure-NumPy forward pass (no PyTorch):
+
+  * English -- ``sentence-transformers/all-MiniLM-L6-v2`` (6 layers x
+    12 heads). The implementation was verified against the model's
+    official ONNX export: maximum absolute difference in the final
+    hidden states was 1.3e-6 (cosine similarity ~ 1.0).
+  * Arabic  -- ``aubmindlab/bert-base-arabertv02`` (AraBERT v0.2-base,
+    12 layers x 12 heads, 64k WordPiece vocabulary). This variant is
+    trained on raw (non-Farasa-segmented) text, so no morphological
+    segmenter is needed; we only strip diacritics (tashkeel) and
+    tatweel, matching the model's recommended light preprocessing.
 
 This module is shared by:
   * ``attention_heatmap.py`` -- renders the original LinkedIn carousel figure
@@ -26,16 +33,31 @@ import json
 import math
 import re
 import struct
+import unicodedata
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-MODEL_ID = "sentence-transformers/all-MiniLM-L6-v2"
-
 HERE = Path(__file__).resolve().parent
-CACHE = HERE / ".cache" / "all-MiniLM-L6-v2"
+
+# Language -> model. English is the default (LinkedIn audience); Arabic
+# loads lazily only when selected, so the English path stays fast.
+MODELS = {
+    "en": {
+        "model_id": "sentence-transformers/all-MiniLM-L6-v2",
+        "cache": HERE / ".cache" / "all-MiniLM-L6-v2",
+        "download_mb": 87,
+    },
+    "ar": {
+        "model_id": "aubmindlab/bert-base-arabertv02",
+        "cache": HERE / ".cache" / "bert-base-arabertv02",
+        "download_mb": 543,
+    },
+}
+MODEL_ID = MODELS["en"]["model_id"]  # backwards compatibility
+CACHE = MODELS["en"]["cache"]
 
 # Practical readability limit for the heatmap (includes [CLS] and [SEP]).
 MAX_TOKENS = 40
@@ -49,6 +71,31 @@ MINT = "#40E0C4"
 SOFT_BLUE = "#9CA7DB"
 INK = "#2A2A6E"
 
+ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩"
+
+
+def localize_digits(text: str, language: str) -> str:
+    """Render Western digits as Arabic-Indic digits in Arabic mode."""
+    if language != "ar":
+        return text
+    return "".join(
+        ARABIC_DIGITS[int(ch)] if ch.isdigit() and ch.isascii() else ch
+        for ch in text
+    )
+
+
+def format_number(value: float, language: str, places: int = 2) -> str:
+    text = localize_digits(f"{value:.{places}f}", language)
+    # Arabic decimal separator.
+    return text.replace(".", "٫") if language == "ar" else text
+
+
+def detect_language(text: str) -> str:
+    """'ar' when Arabic-script letters dominate, else 'en'."""
+    arabic = sum(1 for ch in text or "" if "\u0600" <= ch <= "\u06ff")
+    latin = sum(1 for ch in text or "" if ch.isascii() and ch.isalpha())
+    return "ar" if arabic > latin else "en"
+
 
 class InputError(ValueError):
     """Raised for user input the explorer cannot visualise."""
@@ -58,13 +105,15 @@ class InputError(ValueError):
 # Model download + weight loading (safetensors parsed directly, no torch)
 # --------------------------------------------------------------------------
 
-def ensure_model(cache: Path = CACHE) -> Path:
-    """Download model files on first use (~87 MB) and return the cache dir."""
+def ensure_model(language: str = "en", cache: Path | None = None) -> Path:
+    """Download model files on first use and return the cache dir."""
+    spec = MODELS[language]
+    cache = cache or spec["cache"]
     cache.mkdir(parents=True, exist_ok=True)
     for name in ("config.json", "vocab.txt", "model.safetensors"):
         dest = cache / name
         if not dest.exists():
-            url = f"https://huggingface.co/{MODEL_ID}/resolve/main/{name}"
+            url = f"https://huggingface.co/{spec['model_id']}/resolve/main/{name}"
             print(f"Downloading {name} ...")
             urllib.request.urlretrieve(url, dest)
     return cache
@@ -85,16 +134,35 @@ def load_safetensors(path: Path) -> dict[str, np.ndarray]:
             raw[base + start : base + end], dtype=dtypes[meta["dtype"]]
         ).reshape(meta["shape"])
         weights[name] = arr.astype(np.float32).copy()
+    # BertForMaskedLM checkpoints prefix encoder weights with "bert.".
+    if any(name.startswith("bert.") for name in weights):
+        weights = {
+            name[len("bert."):] if name.startswith("bert.") else name: arr
+            for name, arr in weights.items()
+        }
     return weights
 
 
 # --------------------------------------------------------------------------
-# WordPiece tokenization (BERT uncased vocabulary)
+# Preprocessing + WordPiece tokenization
 # --------------------------------------------------------------------------
+
+def preprocess_arabic(text: str) -> str:
+    """Light AraBERT-style cleaning: strip diacritics and tatweel.
+
+    AraBERT v0.2 was trained on raw text (no Farasa segmentation), and
+    its vocabulary keeps hamza/alef forms such as «لأنه», so we do not
+    collapse letter variants -- only remove tashkeel (combining marks)
+    and tatweel (ـ), which otherwise turn words into [UNK].
+    """
+    return "".join(
+        ch for ch in text if not unicodedata.combining(ch) and ch != "ـ"
+    )
+
 
 def tokenize(text: str, vocab: dict[str, int]) -> list[str]:
     tokens: list[str] = []
-    for word in re.findall(r"[a-z0-9]+|[^\sa-z0-9]", text.lower()):
+    for word in re.findall(r"[^\W_]+|[^\s\w]", text.lower(), re.UNICODE):
         pieces, start = [], 0
         while start < len(word):
             end, piece = len(word), None
@@ -115,28 +183,65 @@ def tokenize(text: str, vocab: dict[str, int]) -> list[str]:
     return ["[CLS]"] + tokens + ["[SEP]"]
 
 
-def validate_sentence(sentence: str) -> str:
+_MESSAGES = {
+    "empty": {
+        "en": "Please enter a sentence first.",
+        "ar": "من فضلك أدخل جملة أولًا.",
+    },
+    "too_long_chars": {
+        "en": "That sentence is too long. Please keep it under 500 "
+              "characters so the heatmap stays readable "
+              f"(max {MAX_TOKENS} tokens).",
+        "ar": "هذه الجملة طويلة جدًا. من فضلك اجعلها أقل من ٥٠٠ حرف "
+              f"حتى تبقى الخريطة الحرارية مقروءة (الحد الأقصى {MAX_TOKENS} رمزًا).",
+    },
+    "too_many_tokens": {
+        "en": "That sentence becomes {n} tokens, above the "
+              f"{MAX_TOKENS}-token limit for a readable heatmap. "
+              "Try a shorter sentence.",
+        "ar": "هذه الجملة تصبح {n} رمزًا، وهو فوق حد {limit} رمزًا "
+              "لخريطة حرارية مقروءة. جرّب جملة أقصر.",
+    },
+    "at_least_one_word": {
+        "en": "Please enter at least one word.",
+        "ar": "من فضلك أدخل كلمة واحدة على الأقل.",
+    },
+    "layer_range": {
+        "en": "Layer must be between 1 and {n}.",
+        "ar": "يجب أن تكون الطبقة بين ١ و{n}.",
+    },
+    "head_range": {
+        "en": "Head must be between 1 and {n}.",
+        "ar": "يجب أن يكون الرأس بين ١ و{n}.",
+    },
+}
+
+
+def _message(key: str, language: str, **kwargs) -> str:
+    text = _MESSAGES[key][language].format(**kwargs)
+    return localize_digits(text, language)
+
+
+def validate_sentence(sentence: str, language: str = "en") -> str:
     """Return the cleaned sentence or raise InputError with a clear message."""
     cleaned = " ".join((sentence or "").split())
     if not cleaned:
-        raise InputError("Please enter an English sentence first.")
+        raise InputError(_message("empty", language))
     if len(cleaned) > 500:
-        raise InputError(
-            "That sentence is too long. Please keep it under 500 characters "
-            f"so the heatmap stays readable (max {MAX_TOKENS} tokens)."
-        )
+        raise InputError(_message("too_long_chars", language))
     return cleaned
 
 
-def check_token_count(tokens: list[str]) -> None:
+def check_token_count(tokens: list[str], language: str = "en") -> None:
     if len(tokens) > MAX_TOKENS:
         raise InputError(
-            f"That sentence becomes {len(tokens)} tokens, above the "
-            f"{MAX_TOKENS}-token limit for a readable heatmap. "
-            "Try a shorter sentence."
+            _message(
+                "too_many_tokens", language,
+                n=len(tokens), limit=MAX_TOKENS,
+            )
         )
     if len(tokens) <= 2:
-        raise InputError("Please enter at least one word.")
+        raise InputError(_message("at_least_one_word", language))
 
 
 # --------------------------------------------------------------------------
@@ -166,6 +271,8 @@ class AttentionResult:
     tokens: list[str]
     # attentions[layer, head, query, key]
     attentions: np.ndarray
+    language: str = "en"
+    model_id: str = MODEL_ID
 
     @property
     def num_layers(self) -> int:
@@ -179,25 +286,40 @@ class AttentionResult:
 class BertAttentionModel:
     """Loads the weights once and serves attention weights per sentence."""
 
-    def __init__(self, model_dir: Path | None = None):
-        model_dir = ensure_model(model_dir or CACHE)
+    def __init__(self, language: str = "en", model_dir: Path | None = None):
+        self.language = language
+        self.model_id = MODELS[language]["model_id"]
+        model_dir = ensure_model(language, model_dir)
         self.config = json.loads((model_dir / "config.json").read_text())
         self.vocab = {
             tok.strip(): i
             for i, tok in enumerate(
-                (model_dir / "vocab.txt").read_text().splitlines()
+                (model_dir / "vocab.txt").read_text(encoding="utf-8").splitlines()
             )
         }
         self.weights = load_safetensors(model_dir / "model.safetensors")
 
+    @property
+    def num_layers(self) -> int:
+        return int(self.config["num_hidden_layers"])
+
+    @property
+    def num_heads(self) -> int:
+        return int(self.config["num_attention_heads"])
+
     def tokenize(self, sentence: str) -> list[str]:
+        if self.language == "ar":
+            sentence = preprocess_arabic(sentence)
         return tokenize(sentence, self.vocab)
 
     def analyse(self, sentence: str) -> AttentionResult:
-        cleaned = validate_sentence(sentence)
+        cleaned = validate_sentence(sentence, self.language)
         tokens = self.tokenize(cleaned)
-        check_token_count(tokens)
-        return AttentionResult(cleaned, tokens, self._forward(tokens))
+        check_token_count(tokens, self.language)
+        return AttentionResult(
+            cleaned, tokens, self._forward(tokens),
+            language=self.language, model_id=self.model_id,
+        )
 
     def _forward(self, tokens: list[str]) -> np.ndarray:
         """Return attentions shaped (layers, heads, seq, seq)."""
@@ -265,6 +387,7 @@ def select_matrix(
     view: str = VIEW_SINGLE,
     layer: int = 0,
     head: int = 0,
+    language: str = "en",
 ) -> tuple[np.ndarray, str]:
     """Return (matrix, human-readable description) for the requested view.
 
@@ -273,21 +396,36 @@ def select_matrix(
     """
     layers, heads = attentions.shape[0], attentions.shape[1]
     if view == VIEW_ALL_AVERAGE:
-        return (
-            attentions.mean(axis=(0, 1)),
-            f"average of all {layers * heads} heads "
-            f"({layers} layers × {heads} heads)",
-        )
+        if language == "ar":
+            description = localize_digits(
+                f"متوسط كل الرؤوس الـ{layers * heads} "
+                f"({layers} طبقة × {heads} رأسًا)", language,
+            )
+        else:
+            description = (
+                f"average of all {layers * heads} heads "
+                f"({layers} layers × {heads} heads)"
+            )
+        return attentions.mean(axis=(0, 1)), description
     if not 0 <= layer < layers:
-        raise InputError(f"Layer must be between 1 and {layers}.")
+        raise InputError(_message("layer_range", language, n=layers))
     if view == VIEW_LAYER_AVERAGE:
-        return (
-            attentions[layer].mean(axis=0),
-            f"layer {layer + 1}, average of its {heads} heads",
-        )
+        if language == "ar":
+            description = localize_digits(
+                f"الطبقة {layer + 1}، متوسط رؤوسها الـ{heads}", language
+            )
+        else:
+            description = f"layer {layer + 1}, average of its {heads} heads"
+        return attentions[layer].mean(axis=0), description
     if not 0 <= head < heads:
-        raise InputError(f"Head must be between 1 and {heads}.")
-    return attentions[layer, head], f"layer {layer + 1}, head {head + 1}"
+        raise InputError(_message("head_range", language, n=heads))
+    if language == "ar":
+        description = localize_digits(
+            f"الطبقة {layer + 1}، الرأس {head + 1}", language
+        )
+    else:
+        description = f"layer {layer + 1}, head {head + 1}"
+    return attentions[layer, head], description
 
 
 def strongest_head(
@@ -353,7 +491,8 @@ def result_to_json(
 ) -> str:
     payload = {
         "sentence": result.sentence,
-        "model": MODEL_ID,
+        "language": result.language,
+        "model": result.model_id,
         "tokens": result.tokens,
         "view": view_description,
         "attention_matrix": [
@@ -373,6 +512,53 @@ def result_to_json(
 # Branded heatmap rendering (Matplotlib)
 # --------------------------------------------------------------------------
 
+def _display_text(text: str, language: str) -> str:
+    """Shape Arabic text for Matplotlib (which has no bidi engine)."""
+    if language != "ar" or detect_language(text) != "ar":
+        return text
+    try:
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+
+        return get_display(arabic_reshaper.reshape(text))
+    except ImportError:
+        return text
+
+
+def _register_arabic_font() -> str | None:
+    """Register the bundled Noto Naskh Arabic font, if present."""
+    from matplotlib import font_manager
+
+    for name in ("NotoNaskhArabic-Regular.ttf", "NotoNaskhArabic-Bold.ttf"):
+        path = HERE / "fonts" / name
+        if path.exists():
+            font_manager.fontManager.addfont(str(path))
+    try:
+        return font_manager.FontProperties(
+            fname=str(HERE / "fonts" / "NotoNaskhArabic-Regular.ttf")
+        ).get_name()
+    except Exception:
+        return None
+
+
+_HEATMAP_STRINGS = {
+    "en": {
+        "attends_to": "attends to →",
+        "query": "token (query)",
+        "weight": "attention weight",
+        "footer": "RAOUD · DECODING DATA | DESIGNING INTELLIGENCE   ·   "
+                  "Attention is not explanation.",
+    },
+    "ar": {
+        "attends_to": "ينتبه إلى ←",
+        "query": "الرمز (الاستعلام)",
+        "weight": "وزن الانتباه",
+        "footer": "Raoud · فكّ شفرة البيانات | تصميم الذكاء   ·   "
+                  "الانتباه ليس تفسيرًا.",
+    },
+}
+
+
 def render_heatmap(
     tokens: list[str],
     matrix: np.ndarray,
@@ -380,6 +566,8 @@ def render_heatmap(
     sentence: str,
     view_description: str,
     focus_index: int | None = None,
+    language: str = "en",
+    model_id: str = MODEL_ID,
     figsize: tuple[float, float] = (10.5, 8.6),
     dpi: int = 200,
 ):
@@ -391,8 +579,15 @@ def render_heatmap(
     from matplotlib.colors import LinearSegmentedColormap
     from matplotlib.patches import Rectangle
 
+    strings = _HEATMAP_STRINGS[language]
     n = len(tokens)
-    plt.rcParams["font.family"] = "DejaVu Sans"
+    if language == "ar":
+        arabic_font = _register_arabic_font()
+        plt.rcParams["font.family"] = (
+            [arabic_font, "DejaVu Sans"] if arabic_font else "DejaVu Sans"
+        )
+    else:
+        plt.rcParams["font.family"] = "DejaVu Sans"
     fig, ax = plt.subplots(figsize=figsize, dpi=dpi)
     fig.patch.set_facecolor(CREAM)
     ax.set_facecolor(CREAM)
@@ -402,14 +597,17 @@ def render_heatmap(
     )
     image = ax.imshow(matrix, cmap=cmap, vmin=0.0, vmax=1.0)
 
+    display_tokens = [_display_text(token, language) for token in tokens]
     label_size = 12 if n <= 16 else (10 if n <= 26 else 8.5)
-    ax.set_xticks(range(n), tokens, fontsize=label_size,
+    ax.set_xticks(range(n), display_tokens, fontsize=label_size,
                   rotation=45, ha="left", color=DEEP)
     ax.xaxis.set_ticks_position("top")
-    ax.set_yticks(range(n), tokens, fontsize=label_size, color=DEEP)
-    ax.set_xlabel("attends to →", fontsize=13, color=DEEP, labelpad=8)
+    ax.set_yticks(range(n), display_tokens, fontsize=label_size, color=DEEP)
+    ax.set_xlabel(_display_text(strings["attends_to"], language),
+                  fontsize=13, color=DEEP, labelpad=8)
     ax.xaxis.set_label_position("top")
-    ax.set_ylabel("token (query)", fontsize=13, color=DEEP)
+    ax.set_ylabel(_display_text(strings["query"], language),
+                  fontsize=13, color=DEEP)
     for spine in ax.spines.values():
         spine.set_color(ROYAL)
         spine.set_linewidth(1.6)
@@ -425,8 +623,9 @@ def render_heatmap(
             value = matrix[i, j]
             if value >= threshold:
                 ax.text(
-                    j, i, f"{value:.2f}", ha="center", va="center",
-                    fontsize=label_size - 1.5, fontweight="bold",
+                    j, i, format_number(value, language), ha="center",
+                    va="center", fontsize=label_size - 1.5,
+                    fontweight="bold",
                     color=CREAM if value > 0.42 else DEEP,
                 )
 
@@ -438,28 +637,44 @@ def render_heatmap(
         ax.add_patch(Rectangle((strongest - 0.5, focus_index - 0.5), 1, 1,
                                fill=False, edgecolor=MINT, linewidth=4.2))
         for label in ax.get_yticklabels():
-            if label.get_text() == tokens[focus_index]:
+            if label.get_text() == display_tokens[focus_index]:
                 label.set_fontweight("bold")
                 label.set_color(ROYAL)
         for label in ax.get_xticklabels():
-            if label.get_text() == tokens[strongest]:
+            if label.get_text() == display_tokens[strongest]:
                 label.set_fontweight("bold")
                 label.set_color(ROYAL)
 
     colorbar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.03)
-    colorbar.set_label("attention weight", fontsize=12, color=DEEP)
+    colorbar.set_label(_display_text(strings["weight"], language),
+                       fontsize=12, color=DEEP)
     colorbar.ax.tick_params(labelsize=11, colors=DEEP)
+    if language == "ar":
+        colorbar.ax.yaxis.set_major_formatter(
+            matplotlib.ticker.FuncFormatter(
+                lambda value, _pos: format_number(value, language, places=1)
+            )
+        )
     colorbar.outline.set_edgecolor(ROYAL)
 
+    if language == "ar":
+        title = (
+            f"{_display_text(sentence, language)}\n"
+            f"{model_id} · {_display_text(view_description, language)}"
+        )
+        title_loc = "right"
+    else:
+        title = f"“{sentence}”\n{model_id} · {view_description}"
+        title_loc = "left"
     ax.set_title(
-        f"“{sentence}”\n{MODEL_ID} · {view_description}",
-        fontsize=13.5, color=INK, loc="left", pad=64, linespacing=1.5,
+        title, fontsize=13.5, color=INK, loc=title_loc, pad=64,
+        linespacing=1.5,
     )
     fig.text(
-        0.01, 0.005,
-        "RAOUD · DECODING DATA | DESIGNING INTELLIGENCE   ·   "
-        "Attention is not explanation.",
+        0.99 if language == "ar" else 0.01, 0.005,
+        _display_text(strings["footer"], language),
         fontsize=10.5, fontweight="bold", color=ROYAL,
+        ha="right" if language == "ar" else "left",
     )
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     return fig
